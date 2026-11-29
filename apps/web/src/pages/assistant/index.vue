@@ -172,6 +172,7 @@ type AgentSandboxResponse = {
   messageDraft?: unknown;
   newsCard?: unknown;
   newsServingId?: string | null;
+  peopleResult?: unknown;
   contentAction?: {
     kind: "previewed" | "saved";
     itemId?: string;
@@ -208,6 +209,7 @@ type AssistantThreadMessage = {
   messageDraft?: unknown;
   newsCard?: unknown;
   newsServingId?: string | null;
+  peopleResult?: unknown;
   siteAction?: AgentSandboxResponse["siteAction"];
   trace?: AgentChatTurnTrace | null;
 };
@@ -536,6 +538,22 @@ function restoreNewsCards(messageId: string, saved: { newsCard?: unknown; newsSe
   if (card && !newsCardByMessage.value[messageId]) newsCardByMessage.value = { ...newsCardByMessage.value, [messageId]: card };
   if (saved.newsServingId && !soupByMessage.value[messageId]) void loadSoupServing(messageId, saved.newsServingId);
 }
+// Person cards are saved with ME3's reply too, so a reload keeps them.
+function restorePeople(messageId: string, saved: { peopleResult?: unknown }) {
+  const people = peopleRows(saved.peopleResult);
+  if (people.length && !peopleByMessage.value[messageId]) peopleByMessage.value = { ...peopleByMessage.value, [messageId]: people };
+}
+// The same people found again (for example while checking out) are shown once, on the first reply.
+const repeatedPeopleMessages = computed(() => {
+  const seen = new Set<string>(), repeated = new Set<string>();
+  for (const message of assistantConsoleMessages.value) {
+    const people = message.id ? peopleByMessage.value[message.id] : undefined;
+    if (!people?.length) continue;
+    const key = people.map(person => person.key).sort().join("|");
+    if (seen.has(key)) repeated.add(message.id!); else seen.add(key);
+  }
+  return repeated;
+});
 const lastNewsCardMessageId = computed(() => [...assistantConsoleMessages.value].reverse().find(message => message.id && newsCardByMessage.value[message.id])?.id ?? null);
 async function readNews() {
   dismissComposer();
@@ -991,6 +1009,7 @@ function mapAssistantThreadMessages(messages: AssistantThreadMessage[]) {
     };
     if (message.role === "assistant") {
       restoreNewsCards(message.id, message);
+      restorePeople(message.id, message);
       void restoreCardPreview(message.id, message);
       mappedMessage.emailDraftAction = message.emailDraft
         ? createServerAgentChatEmailDraftAction(message, message.emailDraft)
@@ -3274,7 +3293,7 @@ function messageFromUnknown(err: unknown, fallback: string) {
                 <UiIcon name="RefreshCw" :size="14" />
               </button>
             </div>
-            <ChatPeopleResults v-if="message.id && peopleByMessage[message.id]" :people="peopleByMessage[message.id]" :busy="assistantSending" @book="bookPerson" />
+            <ChatPeopleResults v-if="message.id && peopleByMessage[message.id] && !repeatedPeopleMessages.has(message.id)" :people="peopleByMessage[message.id]" :busy="assistantSending" @book="bookPerson" />
             <section v-if="message.id && soupByMessage[message.id]" class="assistant-soup-bowl" aria-label="Picked for you"><SoupBowl :serving="soupByMessage[message.id]" @act="(action, itemId) => soupAct(message.id!, action, itemId)" /></section>
             <CustomCardPreview v-if="message.id && cardPreviewByMessage[message.id]" :record="cardPreviewByMessage[message.id].record" :is-update="cardPreviewByMessage[message.id].isUpdate" :pinned="Boolean(homePanels?.customCardOnHome(cardPreviewByMessage[message.id].record.card.id))" @add-to-home="addPreviewToHome(cardPreviewByMessage[message.id!].record)" @change="changePreview(cardPreviewByMessage[message.id!].record)" @ask="homeSuggestion" @changed="homePanels?.refreshCards()" />
             <NewsChatCard v-if="message.id && newsCardByMessage[message.id]" class="assistant-news-card" :card="newsCardByMessage[message.id]" :busy="assistantSending" :latest="message.id === lastNewsCardMessageId" @say="submitAssistantText" @time="newsTimeChosen" @read="readNews" />

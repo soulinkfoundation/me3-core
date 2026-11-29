@@ -1,5 +1,5 @@
 import { receiveNetworkPurchaseNotice, refreshNetworkPurchase } from "../agent-network-commerce";
-import { PaymentError, getPayment, getPaymentLimits, listPayments, markPaymentNotPaid, recordPaymentReceipt, savePaymentLimits } from "../agent-payments";
+import { PAYMENT_FRESH_SIGN_IN_SECONDS, PaymentError, getPayment, getPaymentLimits, listPayments, markPaymentNotPaid, recordPaymentReceipt, savePaymentLimits } from "../agent-payments";
 import type { AppContext, AppHono, OwnerRouteDeps } from "../http/types";
 
 /** Owner-facing payments: history, receipts and spend limits. ME3 never charges from these routes. */
@@ -28,6 +28,12 @@ export function registerPaymentRoutes(app: AppHono, deps: OwnerRouteDeps) {
   app.get("/api/payments", c => handle(c, async () => listPayments(c.env, await owner(c), { status: c.req.query("status"), limit: Number(c.req.query("limit")) || undefined })));
   app.get("/api/payments/limits", c => handle(c, async () => ({ limits: await getPaymentLimits(c.env, await owner(c), c.req.query("currency") || "EUR") })));
   app.put("/api/payments/limits", c => handle(c, async () => ({ limits: await savePaymentLimits(c.env, await owner(c), await c.req.json().catch(() => ({}))) })));
+  // Whether this web session can approve a payment now, so the card can ask for a sign-in before Approve.
+  app.get("/api/payments/approval-auth", c => handle(c, async () => {
+    const issuedAt = await deps.ownerSessionIssuedAt?.(c) ?? null;
+    if (issuedAt == null) return { signInNeeded: false };
+    return { signInNeeded: Math.floor(Date.now() / 1000) - issuedAt > PAYMENT_FRESH_SIGN_IN_SECONDS };
+  }));
   app.get("/api/payments/:id", c => handle(c, async () => getPayment(c.env, await owner(c), c.req.param("id"))));
   // The owner confirms or corrects what was actually paid; this overrides an email-derived receipt.
   app.post("/api/payments/:id/receipt", c => handle(c, async () => {

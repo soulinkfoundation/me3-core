@@ -16,6 +16,8 @@ import {
   paymentTimestamp,
   type PaymentRecord,
   paymentHoldExpired,
+  paymentExpiryAnnounced,
+  supersededPaymentApprovals,
 } from "./agentPayments";
 
 const card = {
@@ -223,5 +225,27 @@ describe("network purchases (another ME3 site)", () => {
     expect(paymentActions(payment({ network: network() })).checkSeller).toBe(true);
     expect(paymentAuditLabel({ event: "receipt_recorded", data: { source: "seller", mismatch: true } })).toBe("Receipt from the seller · amount differs");
     expect(paymentAuditLabel({ event: "checkout_expired", data: {} })).toBe("The 15-minute hold expired before payment");
+  });
+});
+
+describe("replaced payment cards", () => {
+  const withItems = (id: string, items: string[], merchant = "Bramble <b>") =>
+    ({ ...approval, id, payload: { ...card, proposalId: `p-${id}`, merchant: { ...card.merchant, name: merchant }, items: items.map(name => ({ name, quantity: 1 })) } });
+
+  it("marks an older card whose items are all on a newer card from the same seller", () => {
+    const replaced = supersededPaymentApprovals([withItems("old", ["Samples"]), withItems("new", ["Session", "samples"])]);
+    expect([...replaced]).toEqual(["old"]);
+  });
+
+  it("keeps cards for other sellers, other items, or a newer card that is smaller", () => {
+    expect(supersededPaymentApprovals([withItems("a", ["Samples"]), withItems("b", ["Samples"], "Other")]).size).toBe(0);
+    expect(supersededPaymentApprovals([withItems("a", ["Samples", "Mug"]), withItems("b", ["Samples"])]).size).toBe(0);
+    expect(supersededPaymentApprovals([withItems("a", ["Session", "Samples"]), withItems("b", ["Samples"])]).size).toBe(0);
+  });
+
+  it("knows when the seller already announced an expired hold", () => {
+    expect(paymentExpiryAnnounced({ network: { checkoutStatus: "expired" } } as unknown as PaymentRecord)).toBe(true);
+    expect(paymentExpiryAnnounced({ network: { checkoutStatus: "pending" } } as unknown as PaymentRecord)).toBe(false);
+    expect(paymentExpiryAnnounced({} as PaymentRecord)).toBe(false);
   });
 });

@@ -53,6 +53,7 @@ import {
 } from "../voice-dictation";
 import type { AppContext, AppHono } from "../http/types";
 import type { Env } from "../types";
+import { readAgentPeopleResult } from "../agent-people-card";
 import { getPrimaryAssistantThread, resolvePrimaryAssistantThread, type AssistantThreadRow } from "../assistant-primary-thread";
 import { needsArchivedTitle, sqliteTimestampToIso, titleArchivedThread } from "../assistant-thread-title";
 
@@ -716,6 +717,7 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
       newsCard: metadata.newsCard || undefined,
       newsServingId: metadata.newsServingId || undefined,
       homeCard: metadata.homeCard || undefined,
+      peopleResult: metadata.peopleResult || undefined,
       suggestedReplies: metadata.suggestedReplies.length ? metadata.suggestedReplies : undefined,
       attachments: metadata.attachments.length ? metadata.attachments : undefined,
     };
@@ -762,15 +764,16 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
     newsCard: AgentNewsCard | null;
     newsServingId: string | null;
     homeCard: AgentHomeCard | null;
+    peopleResult: Record<string, unknown> | null;
     suggestedReplies: string[];
     attachments: AssistantAttachmentAuditManifestItem[];
   } {
     if (!metadataJson)
-      return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, suggestedReplies: [], attachments: [] };
+      return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, peopleResult: null, suggestedReplies: [], attachments: [] };
     try {
       const parsed = JSON.parse(metadataJson) as unknown;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, suggestedReplies: [], attachments: [] };
+        return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, peopleResult: null, suggestedReplies: [], attachments: [] };
       }
       const metadata = parsed as Record<string, unknown>;
       const cards = metadata.actionCards;
@@ -795,11 +798,12 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
         newsCard: metadata.runtime === "agent" ? readAgentNewsCard(metadata.newsCard) : null,
         newsServingId: metadata.runtime === "agent" ? readAgentNewsServingId(metadata.newsServingId) : null,
         homeCard: metadata.runtime === "agent" ? readAgentHomeCard(metadata.homeCard) : null,
+        peopleResult: metadata.runtime === "agent" ? readAgentPeopleResult(metadata.peopleResult) : null,
         suggestedReplies: metadata.runtime === "agent" ? readSuggestedReplies(metadata.suggestedReplies) : [],
         attachments: createAssistantAttachmentAuditManifest(attachments),
       };
     } catch {
-      return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, suggestedReplies: [], attachments: [] };
+      return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, peopleResult: null, suggestedReplies: [], attachments: [] };
     }
   }
 

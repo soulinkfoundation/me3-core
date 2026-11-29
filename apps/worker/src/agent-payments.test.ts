@@ -218,6 +218,16 @@ describe("payment routes", () => {
     return store.requestApproval("key", { id: "call", name: PAYMENT_PROPOSE_TOOL, arguments: deposit }, { title: "Approve payment", summary: "50.00 EUR", proposalId: proposal.id, proposalHash: proposal.proposalHash });
   }
 
+  it("tells the card up front whether a sign-in is due", async () => {
+    const { env } = fixture();
+    const now = Math.floor(Date.now() / 1000);
+    const read = async (issuedAt: number | null) => (await app(env, issuedAt).request("/api/payments/approval-auth")).json();
+    expect(await read(now - 25 * 3600)).toEqual({ signInNeeded: true });
+    expect(await read(now - 3600)).toEqual({ signInNeeded: false });
+    // Apps confirm with Face ID or the passcode instead.
+    expect(await read(null)).toEqual({ signInNeeded: false });
+  });
+
   it("refuses a stale web session and does not resume the agent", async () => {
     const { env, db } = fixture();
     const id = await pendingApproval(env, db as never);

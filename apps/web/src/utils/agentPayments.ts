@@ -245,3 +245,28 @@ export function paymentDate(value: string | null | undefined): string {
   const time = paymentTimestamp(value);
   return time === null ? "" : new Date(time).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
+
+/**
+ * Pending payment cards that a newer pending card replaces: same seller, and every item is
+ * on the newer card. Approving both would buy the same thing twice. `approvals` is oldest first.
+ */
+export function supersededPaymentApprovals(approvals: PaymentApprovalLike[]): Set<string> {
+  const views = approvals.map((approval, at) => ({ id: approval.id, view: paymentApprovalView(approval), at }))
+    .filter((entry): entry is { id: string; view: PaymentApprovalView; at: number } => Boolean(entry.view));
+  const key = (name: string) => name.trim().toLowerCase();
+  const replaced = new Set<string>();
+  for (const older of views) {
+    const items = older.view.items.map(item => key(item.name));
+    if (!items.length) continue;
+    const newer = views.find(other => other.id !== older.id && other.at > older.at
+      && key(other.view.merchantName) === key(older.view.merchantName)
+      && items.every(item => other.view.items.some(line => key(line.name) === item)));
+    if (newer) replaced.add(older.id);
+  }
+  return replaced;
+}
+
+/** A network purchase the seller has closed as expired: Chat already says so in a message. */
+export function paymentExpiryAnnounced(payment: PaymentRecord): boolean {
+  return payment.network?.checkoutStatus === "expired";
+}

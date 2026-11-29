@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId } from "vue";
+import { computed, onMounted, ref, useId } from "vue";
 import { useRouter } from "vue-router";
 import { api } from "../../api";
 import Button from "../Button.vue";
@@ -72,6 +72,13 @@ async function decide(decision: "approved" | "declined") {
     error.value = caught instanceof Error ? caught.message : "Couldn't save this decision. Try again.";
   } finally { busy.value = ""; }
 }
+
+// Ask up front whether a sign-in is due, so Approve never opens a tab only to close it again.
+onMounted(async () => {
+  if (!view.value || props.returnedFromSignIn) return;
+  const auth = await api.get<{ signInNeeded?: boolean }>("/payments/approval-auth").catch(() => null);
+  if (auth?.signInNeeded && step.value === "review") step.value = "reauth";
+});
 
 function signInAgain() {
   if (view.value) void router.push(paymentReauthLocation(view.value));

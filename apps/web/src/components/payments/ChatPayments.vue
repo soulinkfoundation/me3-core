@@ -8,6 +8,7 @@ import PaymentApprovalCard from "./PaymentApprovalCard.vue";
 import PaymentReceiptDialog from "./PaymentReceiptDialog.vue";
 import {
   formatPaymentMoney, isFreshAuthenticationRequired, paymentHoldExpired, paymentApprovalView, paymentHandOver, paymentNetworkNote, paymentReauthLocation, paymentReceiptWarning, paymentStalledHandOver, paymentTimestamp,
+  paymentExpiryAnnounced, supersededPaymentApprovals,
   type PaymentApprovalLike, type PaymentRecord,
 } from "../../utils/agentPayments";
 
@@ -28,12 +29,25 @@ const returnedApprovalId = computed(() => typeof route.query.payment === "string
 const pendingIds = computed(() => new Set(approvals.value.map(approval => paymentApprovalView(approval)?.proposalId)));
 const recent = computed(() => payments.value.filter(payment => {
   if (payment.status === "proposed" || pendingIds.value.has(payment.id)) return false;
+  // The expiry already has its own Chat message; a pill would say it twice.
+  if (paymentExpiryAnnounced(payment)) return false;
   if (payment.status === "handed_over") return true;
   const at = paymentTimestamp(payment.completedAt || payment.decidedAt || payment.createdAt);
   return at !== null && Date.now() - at < RECENT_MS;
 }).reverse());
 // Approved, but the agent never resumed to hand it over (for example the resume failed).
 const stalled = computed(() => payments.value.filter(payment => paymentStalledHandOver(payment) && !pendingIds.value.has(payment.id)).reverse());
+const replaced = computed(() => supersededPaymentApprovals(approvals.value));
+const declining = ref<Record<string, boolean>>({});
+/** Declines a card a newer one replaced, so the same items can't be bought twice. */
+async function declineReplaced(approval: PaymentApprovalLike) {
+  if (declining.value[approval.id]) return;
+  declining.value[approval.id] = true;
+  try {
+    await api.post(`/assistant/approvals/${encodeURIComponent(approval.id)}`, { decision: "declined" });
+    await resolved(approval.id);
+  } catch { declining.value[approval.id] = false; }
+}
 const retry = ref<Record<string, { busy: boolean; reauth: boolean; error: string }>>({});
 
 async function load() {
@@ -133,8 +147,15 @@ watch(() => [props.threadId, props.refreshKey], load, { immediate: true });
 <template>
   <!-- Stays mounted while a receipt is open, even if the payment drops out of the recent list. -->
   <div v-if="approvals.length || stalled.length || recent.length || receiptFor" ref="root" class="chat-payments" aria-label="Payments">
-    <PaymentApprovalCard v-for="approval in approvals" :key="approval.id" :data-approval-id="approval.id" :approval="approval"
-      :returned-from-sign-in="returnedApprovalId === approval.id" @resolved="resolved(approval.id)" @receipt="receiptFor = $event" />
+    <template v-for="approval in approvals" :key="approval.id">
+      <div v-if="replaced.has(approval.id)" class="chat-payments__pill" :data-approval-id="approval.id">
+        <UiIcon name="X" :size="16" class="chat-payments__mark" />
+        <span>{{ paymentApprovalView(approval)?.total }} to {{ paymentApprovalView(approval)?.merchantName }} · replaced by the newer card</span>
+        <button type="button" :disabled="declining[approval.id]" @click="declineReplaced(approval)">{{ declining[approval.id] ? "Declining…" : "Decline" }}</button>
+      </div>
+      <PaymentApprovalCard v-else :data-approval-id="approval.id" :approval="approval"
+        :returned-from-sign-in="returnedApprovalId === approval.id" @resolved="resolved(approval.id)" @receipt="receiptFor = $event" />
+    </template>
     <section v-for="payment in stalled" :key="payment.id" class="chat-payments__handover" :data-approval-id="payment.approvalId"
       :aria-label="`${payment.merchant.name}: hand-over not finished`">
       <div class="chat-payments__head"><span aria-hidden="true">💳</span><span><strong>{{ formatPaymentMoney(payment.amount, payment.currency) }} to {{ payment.merchant.name }}</strong><small>Approved · hand-over not finished</small></span></div>
