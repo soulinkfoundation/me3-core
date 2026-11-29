@@ -498,6 +498,20 @@ describe("several items from one seller (me3-s3wi)", () => {
     for (const secret of j.secrets) expect(JSON.stringify(j.requests)).not.toContain(secret);
   });
 
+  it("carries each product's photos onto its line of the approval (me3-ftn5)", async () => {
+    const j = journey();
+    (j.seller.env as unknown as Record<string, unknown>).CORE_WEB_ORIGIN = SELLER_ORIGIN;
+    const profile = sellerProfile();
+    profile.products = [{ ...profile.products![0], images: ["files/products/kit-front.jpg", "files/products/kit-back.jpg"] }];
+    j.seller.setProfile(profile);
+    const { slot } = await searchAndCheck(j);
+    const { card } = await proposeBoth(j, slot.start);
+    expect(card.items[0]).not.toHaveProperty("images");
+    expect(card.items[1].images).toEqual([`${SELLER_ORIGIN}/files/products/kit-front.jpg`, `${SELLER_ORIGIN}/files/products/kit-back.jpg`]);
+    const { payment } = await getPayment(j.buyer.env, "owner", card.proposalId);
+    expect(payment.items[1].images).toHaveLength(2);
+  });
+
   it("does not believe a notice: an unpaid checkout stays unpaid, and a wrong token is not found", async () => {
     const j = journey();
     const { slot } = await searchAndCheck(j);

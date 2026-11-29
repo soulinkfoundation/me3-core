@@ -28,8 +28,8 @@ const emit = defineEmits<{ book: [person: PersonRow] }>();
       <Button v-else-if="person.url" color="primary" shape="pill" size="small" :href="person.url" target="_blank" rel="noopener noreferrer">Open</Button>
       <ul v-if="person.offerings.length" class="people-cards__offerings" :aria-label="`What ${person.name} offers`">
         <li v-for="offering in person.offerings" :key="offering.key">
-          <a v-if="offering.url" :href="offering.url" target="_blank" rel="noopener noreferrer"><span>{{ offering.title }}</span><b v-if="offering.price">{{ offering.price }}</b></a>
-          <span v-else class="people-cards__offering"><span>{{ offering.title }}</span><b v-if="offering.price">{{ offering.price }}</b></span>
+          <a v-if="offering.url" :href="offering.url" target="_blank" rel="noopener noreferrer"><img v-if="offering.images[0]" :src="offering.images[0]" alt="" class="people-cards__thumb" loading="lazy" referrerpolicy="no-referrer" /><span>{{ offering.title }}</span><b v-if="offering.price">{{ offering.price }}</b></a>
+          <span v-else class="people-cards__offering"><img v-if="offering.images[0]" :src="offering.images[0]" alt="" class="people-cards__thumb" loading="lazy" referrerpolicy="no-referrer" /><span>{{ offering.title }}</span><b v-if="offering.price">{{ offering.price }}</b></span>
         </li>
       </ul>
     </li>
@@ -52,6 +52,9 @@ const emit = defineEmits<{ book: [person: PersonRow] }>();
 .people-cards__offerings a, .people-cards__offering { display: flex; justify-content: space-between; gap: 12px; padding: 9px 2px; box-shadow: inset 0 1px 0 var(--ui-border); color: var(--ui-text); font-size: 14px; text-decoration: none; }
 .people-cards__offerings a:hover span { text-decoration: underline; }
 .people-cards__offerings span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.people-cards__offerings a, .people-cards__offering { align-items: center; }
+.people-cards__offerings a > span, .people-cards__offering > span { flex: 1; min-width: 0; }
+.people-cards__thumb { flex: none; width: 32px; height: 32px; margin: -4px 0; border-radius: var(--ui-radius-sm); background: var(--ui-surface-muted); object-fit: cover; }
 .people-cards__offerings b { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
 .people-cards__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ui-accent); box-shadow: 0 0 0 3px var(--ui-accent-soft); }
 </style>

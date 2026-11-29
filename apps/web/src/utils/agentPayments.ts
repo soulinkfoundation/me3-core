@@ -9,7 +9,7 @@ export const PAYMENT_HOW_IT_WORKS = "You pay on your own device. ME3 does not ch
 export const NETWORK_PAYMENT_HOW_IT_WORKS = "After you approve, ME3 asks the seller to hold it for 15 minutes and gives you their secure checkout. You pay on your own device; ME3 never sees your card details.";
 
 export type PaymentStatus = "proposed" | "declined" | "handed_over" | "paid" | "not_paid";
-export type PaymentItem = { name: string; quantity: number; options?: string | null };
+export type PaymentItem = { name: string; quantity: number; options?: string | null; images?: string[] };
 export type PaymentReceipt = {
   amount: string; currency: string; orderReference: string | null; paidAt: string | null;
   source: string; mismatch: boolean; ownerConfirmed: boolean; recordedAt?: string; updatedAt?: string;
@@ -42,7 +42,8 @@ export type PaymentApprovalLike = { id: string; threadId?: string; status?: stri
 export type PaymentApprovalView = {
   approvalId: string; threadId: string | null; proposalId: string; pending: boolean;
   merchantName: string; merchantHref: string | null; merchantHost: string | null; purpose: string;
-  items: Array<{ name: string; quantity: number; options: string | null }>;
+  /** images: the seller's https photos for that line, cover first; empty for older sellers. */
+  items: Array<{ name: string; quantity: number; options: string | null; images: string[] }>;
   amount: string; currency: string; total: string; refundPolicy: string | null;
   checkoutHref: string | null; checkoutHost: string | null; checkoutWarning: string | null;
   remainingLimit: string | null;
@@ -90,7 +91,8 @@ export function paymentApprovalView(approval: PaymentApprovalLike): PaymentAppro
     purpose: text(card.purpose),
     items: (Array.isArray(card.items) ? card.items : []).map(item => {
       const raw = record(item);
-      return { name: text(raw.name), quantity: typeof raw.quantity === "number" ? raw.quantity : 1, options: text(raw.options) || null };
+      const images = (Array.isArray(raw.images) ? raw.images : []).map(text).filter(src => src.startsWith("https://")).slice(0, 6);
+      return { name: text(raw.name), quantity: typeof raw.quantity === "number" ? raw.quantity : 1, options: text(raw.options) || null, images };
     }),
     amount, currency, total: formatPaymentMoney(amount, currency), refundPolicy: text(card.refundPolicy) || null,
     checkoutHref: checkoutUrl?.toString() ?? null, checkoutHost,

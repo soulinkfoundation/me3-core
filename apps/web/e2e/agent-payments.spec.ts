@@ -282,3 +282,27 @@ test("A purchase from another ME3 site says what is shared, hands over the selle
   await expect(page.locator(".chat-payments")).toContainText("Paid €60.00 to Aoife");
   await page.screenshot({ path: testInfo.outputPath("network-payment-paid.png"), fullPage: true });
 });
+
+test("A product with several photos shows them in a carousel on the pay card (me3-ftn5)", async ({ page }, testInfo) => {
+  const photos = ["https://tester.example/files/products/samples-1.png", "https://tester.example/files/products/samples-2.png"];
+  // A 1×1 PNG stands in for the seller's photos.
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  await page.route("https://tester.example/files/**", route => route.fulfill({ status: 200, contentType: "image/png", body: png }));
+  const productCard = {
+    ...card, merchant: { name: "Tester", url: "https://tester.example/shop/samples.html" }, purpose: "Samples", items: [{ name: "Samples for sale", quantity: 1, images: photos }],
+    amount: "51.00", amountMinor: 5100, method: "in_network", checkoutUrl: null, checkoutDomainDiffers: false, refundPolicy: null,
+    network: { seller: { name: "Tester" }, offering: { id: "product:samples", kind: "product", title: "Samples for sale" }, slot: null, sharesWith: { name: "Demo Owner", email: "owner@example.test" }, holdMinutes: 15 },
+    sharesNotice: "Shares your name and email with Tester.",
+  };
+  await fixture(page, { approvals: [{ ...approval, actionId: "core_payments_propose_network", summary: "51.00 EUR to Tester", payload: productCard }] });
+  await page.goto("/assistant?view=chat&thread=main");
+  const gallery = page.getByTestId("payment-approval").getByRole("group", { name: "Photos of Samples for sale" });
+  await expect(gallery.locator("img")).toHaveCount(2);
+  // Only the photo in view is announced.
+  await expect(gallery.getByRole("img", { name: "Samples for sale, photo 1 of 2" })).toBeVisible();
+  await expect(gallery.getByRole("button", { name: "Show photo 1 of 2" })).toHaveAttribute("aria-current", "true");
+  await gallery.getByRole("button", { name: "Show photo 2 of 2" }).click();
+  await expect(gallery.getByRole("button", { name: "Show photo 2 of 2" })).toHaveAttribute("aria-current", "true");
+  await expect(gallery.getByRole("img", { name: "Samples for sale, photo 2 of 2" })).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath("network-product-gallery.png"), fullPage: true });
+});

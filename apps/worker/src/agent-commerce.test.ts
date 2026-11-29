@@ -317,6 +317,46 @@ describe("agent commerce offerings", () => {
     for (const id of Object.keys(byId)) expect(publicIds).toContain(id);
   });
 
+  it("gives products their page and up to six photos on the seller's https site", async () => {
+    const { env, setProfile } = fixture();
+    const profile = sellerProfile();
+    const photos = ["files/products/kit-1.jpg", "./files/products/kit-2.png", "https://evil.example/x.jpg", "files/../secret.jpg",
+      ...[3, 4, 5, 6, 7, 8].map((n) => `files/products/kit-${n}.webp`)];
+    profile.products = profile.products!.map((product) => product.slug === "clarity-kit" ? { ...product, images: photos } : product);
+    setProfile(profile);
+
+    // Without a public https site there is nothing absolute to point at.
+    const bare = (await call(env, "/offerings")).body.offerings.find((offering: Json) => offering.id === "product:clarity-kit");
+    expect(bare).not.toHaveProperty("images");
+    expect(bare).not.toHaveProperty("url");
+
+    (env as unknown as Json).CORE_WEB_ORIGIN = "https://aoife.example";
+    const { body } = await call(env, "/offerings");
+    const kit = body.offerings.find((offering: Json) => offering.id === "product:clarity-kit");
+    expect(kit.url).toBe("https://aoife.example/shop/clarity-kit.html");
+    expect(kit.images).toEqual([
+      "https://aoife.example/files/products/kit-1.jpg",
+      "https://aoife.example/files/products/kit-2.png",
+      "https://aoife.example/files/products/kit-3.webp",
+      "https://aoife.example/files/products/kit-4.webp",
+      "https://aoife.example/files/products/kit-5.webp",
+      "https://aoife.example/files/products/kit-6.webp",
+    ]);
+    // Bookings never carry them.
+    const coaching = body.offerings.find((offering: Json) => offering.id === "service:coaching");
+    expect(coaching).not.toHaveProperty("images");
+    expect(coaching).not.toHaveProperty("url");
+
+    const spec = (await call(env, "/openapi.json")).body;
+    expect(spec.components.schemas.Offering.properties).toMatchObject({ url: { type: "string" }, images: { type: "array", maxItems: 6 } });
+  });
+
+  it("leaves a product without photos with its page only", () => {
+    const [kit] = listAgentOfferings(sellerProfile(), "EUR", "https://aoife.example/").filter((entry) => entry.offering.kind === "product");
+    expect(kit.offering.url).toBe("https://aoife.example/shop/clarity-kit.html");
+    expect(kit.offering).not.toHaveProperty("images");
+  });
+
   it("returns live slots for a range and hides held and booked times", async () => {
     const { env, raw } = fixture();
     raw.prepare(

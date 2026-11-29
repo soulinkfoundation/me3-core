@@ -51,7 +51,7 @@ export type PersonRow = {
   /** A free call (a duration and no price) the assistant can book for the owner. */
   freeCall: { title: string } | null;
   /** What they sell, first few: each opens its own page when the site has one, else their site. */
-  offerings: Array<{ key: string; title: string; price: string; url: string }>;
+  offerings: Array<{ key: string; title: string; price: string; url: string; images: string[] }>;
 };
 
 /** Offerings shown on a person card; more stay on their site. */
@@ -168,6 +168,8 @@ export function peopleRows(data: unknown, now = new Date()): PersonRow[] {
           title: text(offering.title),
           price: currency && text(price.amount) && Number.isFinite(amount) ? formatMoney(amount, currency) : typeof offering.durationMinutes === "number" ? "Free" : "",
           url: url.startsWith("https://") ? url : text(person.publicUrl) || text(person.profileUrl),
+          // The seller's https photos, cover first; older index answers have none.
+          images: (Array.isArray(offering.images) ? offering.images : []).map(text).filter(src => src.startsWith("https://")).slice(0, 6),
         };
       }),
     }];

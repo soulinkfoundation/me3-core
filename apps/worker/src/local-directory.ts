@@ -175,6 +175,7 @@ function offering(entry: unknown, type: "service" | "product", origin: string): 
     price: amount && currency ? { amount, currency } : null,
     kind: type === "product" ? "product" : "booking",
     agentCheckout: null,
+    ...localImages(raw.images, origin),
   }];
 }
 
@@ -209,6 +210,12 @@ function normalize(value: string): string {
 function plainText(value: unknown): string | null {
   const raw = text(value, 2_000);
   return raw ? raw.replace(/[*_#>`]/g, "").replace(/\s+/g, " ").trim().slice(0, 2_000) : null;
+}
+
+/** me.json lists photos site-relative ("./files/..."); the card needs them absolute. */
+function localImages(value: unknown, origin: string): { images?: string[] } {
+  const images = (Array.isArray(value) ? value : []).flatMap((entry) => absoluteUrl(entry, origin) ?? []).slice(0, 6);
+  return images.length ? { images } : {};
 }
 
 function absoluteUrl(value: unknown, origin: string): string | null {

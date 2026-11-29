@@ -1,6 +1,6 @@
 import type { AgentPaymentServices, NetworkSellerRef, PaymentProposalRecord } from "../../../packages/agent/src/tools";
 import {
-  PaymentError, appendEvent, assertWithinLimits, formatMinorUnits, loadNetworkPurchase, loadProposal, networkLines, paymentView, proposePayment, publicHttpsUrl,
+  PAYMENT_ITEM_MAX_IMAGES, PaymentError, appendEvent, assertWithinLimits, formatMinorUnits, loadNetworkPurchase, loadProposal, networkLines, paymentView, proposePayment, publicHttpsUrl,
   recordPaymentReceipt, type NetworkLineDetails, type NetworkProposalDetails, type NetworkPurchaseRow, type PaymentScope, type PaymentProposalView, type ProposalRow,
 } from "./agent-payments";
 import { notifyAgentBackgroundResult } from "./agent-notifications";
@@ -85,6 +85,8 @@ type LiveOffering = {
   id: string; kind: "booking" | "event" | "product"; title: string; description: string | null; amount: number; currency: string; free: boolean;
   durationMinutes: number | null; timezone: string | null; requiresSlot: boolean; maxQuantity: number; refundPolicy: string | null;
   schedule: { startsAt?: string; endsAt?: string } | null;
+  /** Products: the seller's page and photos. Older sellers send neither. */
+  url: string | null; images: string[];
 };
 type LiveSlot = { start: string; end: string; localDate: string | null; localTime: string | null; remaining: number | null };
 
@@ -140,7 +142,12 @@ async function sellerRequest(env: Env, base: string, path: string, init: { metho
   return { status: response.status, body };
 }
 
-function parseOffering(value: unknown): LiveOffering | null {
+/** A seller-given address, kept only when it is public https (or a configured local stand-in). */
+function sellerHttpsUrl(env: Env, value: unknown): string | null {
+  try { return publicHttpsUrl(value, "Offering link", env).toString(); } catch { return null; }
+}
+
+function parseOffering(env: Env, value: unknown): LiveOffering | null {
   const raw = record(value);
   const id = text(raw.id, 200), title = text(raw.title, 200), currency = text(raw.currency, 3)?.toUpperCase();
   const kind = raw.kind === "booking" || raw.kind === "event" || raw.kind === "product" ? raw.kind : null;
@@ -152,6 +159,8 @@ function parseOffering(value: unknown): LiveOffering | null {
     requiresSlot: raw.requiresSlot === true, maxQuantity: Number.isSafeInteger(raw.maxQuantity) && (raw.maxQuantity as number) >= 1 ? Math.min(raw.maxQuantity as number, 100) : 1,
     refundPolicy: text(raw.refundPolicy, 500),
     schedule: instant(schedule.startsAt) ? { startsAt: instant(schedule.startsAt)!, endsAt: instant(schedule.endsAt) ?? undefined } : null,
+    url: sellerHttpsUrl(env, raw.url),
+    images: (Array.isArray(raw.images) ? raw.images : []).flatMap(image => sellerHttpsUrl(env, image) ?? []).slice(0, PAYMENT_ITEM_MAX_IMAGES),
   };
 }
 
@@ -202,7 +211,7 @@ export async function checkNetworkOffering(env: Env, seller: NetworkSellerRef, i
       next: "This seller has turned agent checkout off. Give the owner the seller's page link to book or buy there themselves." };
   }
   if (listed.status !== 200) throw sellerError(listed, "The seller's offerings could not be read.");
-  const offering = (Array.isArray(listed.body.offerings) ? listed.body.offerings : []).map(parseOffering).find(candidate => candidate?.id === offeringId) ?? null;
+  const offering = (Array.isArray(listed.body.offerings) ? listed.body.offerings : []).map(entry => parseOffering(env, entry)).find(candidate => candidate?.id === offeringId) ?? null;
   if (!offering) return { status: "not_found" as const, seller: sellerSummary(seller), fallbackUrl: sellerPageUrl(env, seller), next: "The seller no longer offers this through agent checkout." };
   let availability: { timezone: string | null; from: string | null; to: string | null; available: boolean; slots: LiveSlot[] } | null = null;
   if (offering.kind !== "product") {
@@ -322,7 +331,8 @@ export async function proposeNetworkPurchase(env: Env, ownerId: string, scope: P
   };
   const proposal = await proposePayment(env, ownerId, scope, {
     merchantName: seller.name, merchantUrl, purpose: input.purpose,
-    items: lines.map(line => ({ name: line.offeringTitle, quantity: line.quantity, ...(line.slotStart ? { options: slotLabel(line.slotStart, line.timezone) } : {}) })),
+    items: lines.map((line, index) => ({ name: line.offeringTitle, quantity: line.quantity, ...(line.slotStart ? { options: slotLabel(line.slotStart, line.timezone) } : {}),
+      ...(live[index].offering.images.length ? { images: live[index].offering.images } : {}) })),
     amount: formatMinorUnits(total, currency), currency, refundPolicy: policies.length ? policies.join(" ").slice(0, 500) : null,
   }, network);
   await env.DB.prepare(`INSERT OR IGNORE INTO agent_network_purchases(proposal_id,owner_id,seller_name,seller_profile_id,seller_handle,api_base,offering_id,offering_kind,offering_title,

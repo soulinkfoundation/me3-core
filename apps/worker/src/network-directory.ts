@@ -364,8 +364,15 @@ function normalizeOfferings(value: unknown): CorePeopleSearchOffering[] {
       ...(offering.kind === "booking" || offering.kind === "event" || offering.kind === "product" ? { kind: offering.kind } : {}),
       ...(offering.delivery === "online" || offering.delivery === "in_person" || offering.delivery === "hybrid" ? { delivery: offering.delivery } : {}),
       agentCheckout: normalizeAgentCheckout(offering.agentCheckout),
+      ...offeringImages(offering.images),
     }];
   });
+}
+
+/** Up to six https photos for an offering, or nothing. */
+function offeringImages(value: unknown): { images?: string[] } {
+  const images = (Array.isArray(value) ? value : []).flatMap((entry) => httpsUrl(entry) ?? []).slice(0, 6);
+  return images.length ? { images } : {};
 }
 
 /** Only an https spec on the seller's agent commerce path counts as agent checkout. */

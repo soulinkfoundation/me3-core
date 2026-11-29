@@ -1,4 +1,5 @@
-import type { Me3SiteProfile } from "@me3-core/site-renderer";
+import { resolveSiteSectionPaths, type Me3SiteProfile } from "@me3-core/site-renderer";
+import { productPhotoPaths } from "@me3-core/site-renderer/product-shop";
 import { productDeliveryError, type ProductDelivery } from "../../../shared/product-delivery";
 import { localizeRegionalPrices } from "../../../shared/regional-pricing";
 import { addDaysToDateString, getUtcMsForLocalTime, resolveTimeZone } from "./calendar";
@@ -65,6 +66,7 @@ import {
   withoutAgentCheckout,
   type PublicAgentCheckout,
 } from "./public-me-profile";
+import { getPublishedSiteBaseUrl } from "./sites";
 import type { DbSite, Env } from "./types";
 import type { Me3Profile } from "me3-protocol";
 import type Stripe from "stripe";
@@ -135,7 +137,13 @@ export type AgentOffering = {
   maxQuantity: number;
   buyerFields: ["name", "email"];
   refundPolicy: string | null;
+  /** Products only: the product page and its photos, as absolute URLs on the seller's site. */
+  url?: string;
+  images?: string[];
 };
+
+/** Photos per offering an agent is shown; the product page has the rest. */
+export const AGENT_OFFERING_MAX_IMAGES = 6;
 
 type OfferingTarget =
   | { kind: "booking"; offer: ResolvedOneToOneBookingOffer; bookIntent: CoreBookIntent }
@@ -251,6 +259,8 @@ export type AgentCheckoutView = {
 export function listAgentOfferings(
   profile: Me3SiteProfile,
   defaultCurrency = "USD",
+  /** The published site's https base; without it products carry no url or images. */
+  siteBaseUrl = "",
 ): AgentOfferingEntry[] {
   const entries: AgentOfferingEntry[] = [];
   const seen = new Set<string>();
@@ -339,6 +349,7 @@ export function listAgentOfferings(
       continue;
     }
     const excerpt = normalizeShortText(raw.excerpt, 1000);
+    const links = productLinks(profile, siteBaseUrl, slug, raw.images);
     add({
       offering: {
         id,
@@ -352,12 +363,31 @@ export function listAgentOfferings(
         maxQuantity: 1,
         buyerFields: ["name", "email"],
         refundPolicy: normalizeShortText(delivery?.returns, 2000) || null,
+        ...links,
       },
       target: { kind: "product", slug },
     });
   }
 
   return entries;
+}
+
+/** The product page and up to six photos on the seller's own https site. */
+function productLinks(
+  profile: Me3SiteProfile,
+  siteBaseUrl: string,
+  slug: string,
+  images: unknown,
+): { url?: string; images?: string[] } {
+  if (!/^https:\/\//.test(siteBaseUrl)) return {};
+  const base = siteBaseUrl.replace(/\/+$/, "");
+  const photos = productPhotoPaths({ images: Array.isArray(images) ? images : [] })
+    .slice(0, AGENT_OFFERING_MAX_IMAGES)
+    .map((path) => `${base}/${path.split("/").map(encodeURIComponent).join("/")}`);
+  return {
+    url: `${base}/${resolveSiteSectionPaths(profile).shop}/${encodeURIComponent(slug)}.html`,
+    ...(photos.length ? { images: photos } : {}),
+  };
 }
 
 function agentBookingPrice(
@@ -394,10 +424,11 @@ async function loadAgentOfferings(
 ): Promise<AgentOfferingEntry[]> {
   const profile = await loadSiteProfileForCommerce(env, site);
   if (!profile) return [];
-  return listAgentOfferings(
-    localizeRegionalPrices(profile, country),
-    await getDefaultCommerceCurrency(env, site.user_id),
-  );
+  const [currency, siteBaseUrl] = await Promise.all([
+    getDefaultCommerceCurrency(env, site.user_id),
+    getPublishedSiteBaseUrl(env, site).catch(() => ""),
+  ]);
+  return listAgentOfferings(localizeRegionalPrices(profile, country), currency, siteBaseUrl);
 }
 
 export async function listAgentCommerceOfferings(

@@ -177,6 +177,13 @@ export function buildAgentCommerceOpenApi(input: { serverUrl: string; siteName: 
             maxQuantity: { type: "integer", minimum: 1 },
             buyerFields: { type: "array", items: { type: "string", enum: ["name", "email"] } },
             refundPolicy: { type: ["string", "null"] },
+            url: { type: "string", format: "uri", description: "Products: the product page on the seller's site. Absent on older sites." },
+            images: {
+              type: "array",
+              maxItems: 6,
+              items: { type: "string", format: "uri" },
+              description: "Products: up to six photos, absolute https URLs on the seller's site, first is the cover. Absent when there are none and on older sites.",
+            },
           },
         },
         Availability: {

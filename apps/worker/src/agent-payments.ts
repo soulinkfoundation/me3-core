@@ -93,7 +93,9 @@ export class PaymentError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
-export type PaymentItem = { name: string; quantity: number; options?: string };
+/** images: seller photos, on network purchases only (public https, up to six). */
+export type PaymentItem = { name: string; quantity: number; options?: string; images?: string[] };
+export const PAYMENT_ITEM_MAX_IMAGES = 6;
 export type PaymentProposalInput = {
   merchantName: unknown; merchantUrl: unknown; purpose: unknown; items: unknown;
   amount: unknown; currency: unknown; checkoutUrl?: unknown; refundPolicy?: unknown;
@@ -187,14 +189,22 @@ export function publicHttpsUrl(value: unknown, label: string, localEnv?: Env): U
   return url;
 }
 
-function normalizeItems(value: unknown): PaymentItem[] {
+/** Seller photos for an item: public https URLs only; anything else is dropped, not refused. */
+function itemImages(value: unknown, localEnv?: Env): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(image => { try { return [publicHttpsUrl(image, "Item image", localEnv).toString()]; } catch { return []; } }).slice(0, PAYMENT_ITEM_MAX_IMAGES);
+}
+
+function normalizeItems(value: unknown, network?: { env: Env }): PaymentItem[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > 20) throw new PaymentError("Items must list between 1 and 20 things being bought.");
   return value.map((item, index) => {
     const record = item && typeof item === "object" ? item as Record<string, unknown> : {};
     const quantity = record.quantity === undefined ? 1 : record.quantity;
     if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) throw new PaymentError(`Item ${index + 1} quantity must be a whole number from 1 to 999.`);
     const options = optionalText(record.options, `Item ${index + 1} options`, 300);
-    return { name: requiredText(record.name, `Item ${index + 1} name`, 200), quantity, ...(options ? { options } : {}) };
+    // Only the seller's own offering photos ride on an item; a model-written proposal carries none.
+    const images = network ? itemImages(record.images, network.env) : [];
+    return { name: requiredText(record.name, `Item ${index + 1} name`, 200), quantity, ...(options ? { options } : {}), ...(images.length ? { images } : {}) };
   });
 }
 
@@ -319,7 +329,7 @@ export async function proposePayment(env: Env, ownerId: string, scope: PaymentSc
   const checkoutUrl = input.checkoutUrl === undefined || input.checkoutUrl === null || input.checkoutUrl === "" ? null : publicHttpsUrl(input.checkoutUrl, "Checkout URL");
   const immutable = {
     method: network ? "in_network" : "finish_on_device", merchantName: requiredText(input.merchantName, "Merchant name", 200), merchantUrl: merchantUrl.toString(),
-    purpose: requiredText(input.purpose, "Purpose", 500), items: normalizeItems(input.items), amountMinor, currency,
+    purpose: requiredText(input.purpose, "Purpose", 500), items: normalizeItems(input.items, network ? { env } : undefined), amountMinor, currency,
     checkoutUrl: checkoutUrl?.toString() ?? null, refundPolicy: optionalText(input.refundPolicy, "Refund policy"),
     // Network purchases bind the seller, offering, slot and the details shared with the seller.
     ...(network ? { network } : {}),

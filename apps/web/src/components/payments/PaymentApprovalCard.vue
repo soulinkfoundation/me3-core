@@ -4,6 +4,7 @@ import { useRouter } from "vue-router";
 import { api } from "../../api";
 import Button from "../Button.vue";
 import UiIcon from "../UiIcon.vue";
+import PaymentLineGallery from "./PaymentLineGallery.vue";
 import { useAppToast } from "../../composables/useAppToast";
 import {
   isFreshAuthenticationRequired, paymentApprovalView, paymentHandOver, paymentReauthLocation,
@@ -117,7 +118,8 @@ function signInAgain() {
       </div>
       <div class="pay-card__stack">
         <span class="pay-card__amount">{{ view.total }}</span>
-        <span v-for="(line, index) in itemLine" :key="index" class="pay-card__item">{{ line }}</span>
+        <template v-for="(line, index) in itemLine" :key="index"><PaymentLineGallery :images="view.items[index].images" :label="view.items[index].name" />
+        <span class="pay-card__item">{{ line }}</span></template>
         <span v-if="showPurpose" class="pay-card__sub">{{ view.purpose }}</span>
       </div>
       <p v-if="view.network" class="pay-card__fine">{{ view.network.sharesNotice }}</p>
