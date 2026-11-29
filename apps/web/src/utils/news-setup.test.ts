@@ -137,3 +137,16 @@ describe("the cooking steps", () => {
     expect(newsTastedTotal({ counts: { ...counts, considered: undefined as unknown as number } }, 100)).toBe(280);
   });
 });
+
+describe("goals as dishes (me3-6ptk.15)", () => {
+  it("offers open goals switched off, skipping ones already in the owner's topics and repeats", async () => {
+    const { newsGoalDishes } = await import("./news-setup");
+    expect(newsGoalDishes(["Run a marathon", "  Learn   Irish ", "run a marathon", "Yoga"], [{ word: "yoga", label: "Yoga", on: true }]))
+      .toEqual([{ word: "run a marathon", label: "Run a marathon", on: false }, { word: "learn irish", label: "Learn Irish", on: false }]);
+  });
+  it("sends the goals that are on with the owner's own topics", async () => {
+    const { newsSetupOrder } = await import("./news-setup");
+    const order = newsSetupOrder({ work: [], goals: [{ word: "a", label: "A", on: true }, { word: "b", label: "B", on: false }], mine: [{ word: "yoga", label: "Yoga", on: true }], base: ["hopeful"], time: "07:00", notify: true, follows: [] });
+    expect(order.mine).toEqual([{ label: "A", on: true }, { label: "Yoga", on: true }]);
+  });
+});

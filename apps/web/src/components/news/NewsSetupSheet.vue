@@ -9,7 +9,7 @@ import { useNewsFollow } from "../../composables/useNewsFollow";
 import type { NewsFeelingId, NewsPaper, NewsTopicChip } from "../../utils/news";
 import { readFollowPicks } from "../../utils/news-follow";
 import {
-  NEWS_FEELINGS, NEWS_SETUP_STEPS, NEWS_SETUP_TITLES, newsCookSteps, newsDishEmoji, newsReceiptLines, newsSetupBack, newsSetupOrder, newsSetupOrderWithoutBase,
+  NEWS_FEELINGS, NEWS_SETUP_STEPS, NEWS_SETUP_TITLES, newsCookSteps, newsDishEmoji, newsGoalDishes, newsReceiptLines, newsSetupBack, newsSetupOrder, newsSetupOrderWithoutBase,
   newsTastedTotal, newsTownName, readNewsBase, toggleNewsFeeling, type NewsPantryLane, type NewsSetupSettings, type NewsSetupStep,
 } from "../../utils/news-setup";
 
@@ -25,6 +25,8 @@ const error = ref("");
 const base = ref<NewsFeelingId[]>([]);
 const work = ref<NewsTopicChip[]>([]);
 const mine = ref<NewsTopicChip[]>([]);
+/** Open goals from the Mission, offered as dishes. */
+const goals = ref<NewsTopicChip[]>([]);
 const townText = ref("");
 const townCountry = ref<string | null>(null);
 const townChosen = ref(false);
@@ -61,12 +63,13 @@ const showProgress = computed(() => stepIndex.value >= 1 && stepIndex.value <= 5
 const back = computed(() => settings.value ? newsSetupBack(step.value) : null);
 const cookingBusy = computed(() => step.value === "cooking" && !cooked.value && !cookFailed.value);
 const profileReady = computed(() => Boolean(townText.value.trim() && workText.value.trim()));
-const dishesOn = computed(() => [...work.value, ...mine.value].filter(chip => chip.on).map(chip => chip.label));
+const dishesOn = computed(() => [...work.value, ...goals.value, ...mine.value].filter(chip => chip.on).map(chip => chip.label));
 const follows = computed(() => follow.follows.value);
 const receipt = computed(() => newsReceiptLines({ base: base.value, dishes: dishesOn.value, follows: follows.value, city: settings.value?.city ?? null, time: time.value }));
 const cookSteps = computed(() => newsCookSteps({ paper: cooked.value, base: base.value, dishes: dishesOn.value, city: settings.value?.city ?? null }));
 const courses = computed(() => [
   { lane: "work" as const, title: "For your work", fallback: "💼", chips: work.value },
+  ...(goals.value.length ? [{ lane: "goals" as const, title: "For your goals", fallback: "🎯", chips: goals.value }] : []),
   { lane: "mine" as const, title: "Just for you", fallback: "💛", chips: mine.value },
 ]);
 const pantryChips = computed({
@@ -96,6 +99,7 @@ async function load() {
     if (!alive) return;
     settings.value = loaded;
     work.value = loaded.work; mine.value = loaded.mine;
+    goals.value = newsGoalDishes(loaded.profile?.goals ?? [], [...loaded.work, ...loaded.mine]);
     base.value = readNewsBase(loaded.base);
     time.value = loaded.time; notify.value = loaded.notify;
     townText.value = loaded.city ?? ""; townChosen.value = Boolean(loaded.city);
@@ -175,9 +179,9 @@ async function saveProfileThenBase() {
   } finally { savingProfile.value = false; }
 }
 
-function flip(lane: NewsPantryLane, word: string) {
+function flip(lane: NewsPantryLane | "goals", word: string) {
   const flipped = (chips: NewsTopicChip[]) => chips.map(chip => chip.word === word ? { ...chip, on: !chip.on } : chip);
-  if (lane === "work") work.value = flipped(work.value); else mine.value = flipped(mine.value);
+  if (lane === "work") work.value = flipped(work.value); else if (lane === "goals") goals.value = flipped(goals.value); else mine.value = flipped(mine.value);
 }
 
 watch(step, next => {
@@ -190,7 +194,7 @@ watch(step, next => {
 async function placeOrder() {
   if (torn.value) return;
   torn.value = true; error.value = "";
-  const order = newsSetupOrder({ work: work.value, mine: mine.value, base: base.value, time: time.value, notify: notify.value, follows: follows.value });
+  const order = newsSetupOrder({ work: work.value, goals: goals.value, mine: mine.value, base: base.value, time: time.value, notify: notify.value, follows: follows.value });
   try {
     try { await api.patch("/news/settings", order); }
     // A ME3 from before feelings takes the order without them.
@@ -317,7 +321,7 @@ async function cook() {
                     <span class="dish__plate"><span aria-hidden="true">{{ newsDishEmoji(chip.label, course.fallback) }}</span><span v-if="chip.on" class="dish__tick" aria-hidden="true"><UiIcon name="Check" :size="11" /></span></span>
                     <span class="dish__label">{{ chip.label }}</span>
                   </button>
-                  <button type="button" class="dish dish--add" :aria-label="`Add to ${course.title}`" :data-testid="`news-setup-add-${course.lane}`" @click="pantryLane = course.lane">
+                  <button v-if="course.lane !== 'goals'" type="button" class="dish dish--add" :aria-label="`Add to ${course.title}`" :data-testid="`news-setup-add-${course.lane}`" @click="pantryLane = course.lane">
                     <span class="dish__plate"><span aria-hidden="true">+</span></span>
                     <span class="dish__label">Add</span>
                   </button>

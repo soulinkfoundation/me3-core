@@ -146,10 +146,21 @@ export type NewsSetupOrder = {
   work: Array<{ label: string; on: boolean }>; mine: Array<{ label: string; on: boolean }>;
   base: NewsFeelingId[]; time: string; notify: boolean; follows: NewsFollowPick[]; setUp: true;
 };
-/** The order as `PATCH news/settings` takes it. */
-export function newsSetupOrder(input: { work: NewsTopicChip[]; mine: NewsTopicChip[]; base: NewsFeelingId[]; time: string; notify: boolean; follows: NewsFollowPick[] }): NewsSetupOrder {
+/** Open goals from the Mission as dishes the owner can turn on (off at first); one already in their topics isn't offered twice. */
+export function newsGoalDishes(goals: string[], chosen: NewsTopicChip[]): NewsTopicChip[] {
+  const taken = new Set(chosen.map(chip => chip.label.toLowerCase()));
+  const seen = new Set<string>();
+  return goals.flatMap(goal => {
+    const label = goal.replace(/\s+/g, " ").trim(), word = label.toLowerCase();
+    if (!label || taken.has(word) || seen.has(word)) return [];
+    seen.add(word);
+    return [{ word, label, on: false }];
+  });
+}
+/** The order as `PATCH news/settings` takes it. Goals that are on go with the owner's own topics. */
+export function newsSetupOrder(input: { work: NewsTopicChip[]; goals?: NewsTopicChip[]; mine: NewsTopicChip[]; base: NewsFeelingId[]; time: string; notify: boolean; follows: NewsFollowPick[] }): NewsSetupOrder {
   const lane = (chips: NewsTopicChip[]) => chips.map(chip => ({ label: chip.label, on: chip.on }));
-  return { work: lane(input.work), mine: lane(input.mine), base: input.base, time: input.time, notify: input.notify, follows: input.follows, setUp: true };
+  return { work: lane(input.work), mine: lane([...(input.goals || []).filter(chip => chip.on), ...input.mine]), base: input.base, time: input.time, notify: input.notify, follows: input.follows, setUp: true };
 }
 /** For a ME3 from before feelings and follows, which refuses keys it doesn't know. */
 export function newsSetupOrderWithoutBase(order: NewsSetupOrder) {

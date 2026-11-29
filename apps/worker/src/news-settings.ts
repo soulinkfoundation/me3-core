@@ -193,6 +193,7 @@ export async function settleOwnerTown(env: Env, userId: string, options: { geoco
 }
 
 /** What the setup sheet shows under "First, let ME3 get to know you". Read only; it stays on the install. */
+/** `goals`: only the ones short and plain enough to become a topic word, offered as dishes the owner can turn on. */
 export type NewsProfile = { work: string | null; mission: string | null; goals: string[] };
 
 /** Goals still open on the Mission, newest wording first; an older single main goal counts as one. */
@@ -213,7 +214,7 @@ export async function getNewsProfile(env: Env, userId: string, occupation: strin
   ]);
   // The starter template ("I help [who] …") is not the owner's mission, so setup shows an empty field.
   const statement = ownedMissionStatement(mission?.mission_statement ?? null)?.replace(/\s+/g, " ").trim() || null;
-  return { work: (meJson && publicTrade(meJson)) || occupation || null, mission: statement ? statement.slice(0, 160) : null, goals: goalsFromMission(mission?.settings_json) };
+  return { work: (meJson && publicTrade(meJson)) || occupation || null, mission: statement ? statement.slice(0, 160) : null, goals: goalsFromMission(mission?.settings_json).filter(goal => cleanSoupTopic(goal) !== null) };
 }
 
 export async function getNewsSettings(env: Env, userId: string, options: { profile?: boolean } = {}): Promise<NewsSettings & { profile?: NewsProfile }> {
