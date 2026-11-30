@@ -1,4 +1,6 @@
-import { findActiveBookingHoldOverlap, findConfirmedBookingOverlap, loadSiteProfileForCommerce, type CoreBookIntent } from "./booking";
+import { findActiveBookingHoldOverlap, findConfirmedBookingOverlap, loadSiteProfileForCommerce, resolveOneToOneBookingOffer, type CoreBookIntent } from "./booking";
+import { getSiteById } from "./booking-checkout";
+import { resolveTimeZone } from "./calendar";
 import { cancelPendingBookingReminders } from "./booking-reminders";
 import { getPayDirectlyHoldSettings } from "./commerce-settings";
 import { getEventOccurrenceAvailability, resolveEventBookingOffer, type EventOccurrence } from "./event-booking";
@@ -29,8 +31,12 @@ function money(amountCents: number, currency: string): string {
 function when(iso: string | number, timezone: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return String(iso);
-  try { return new Intl.DateTimeFormat("en", { dateStyle: "full", timeStyle: "short", timeZone: timezone }).format(date); }
-  catch { return new Intl.DateTimeFormat("en", { dateStyle: "full", timeStyle: "short", timeZone: "UTC" }).format(date); }
+  // Always name the zone: these emails go to people who may not share the owner's timezone.
+  const format = (timeZone: string) => new Intl.DateTimeFormat("en", {
+    weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, timeZoneName: "short",
+  }).format(date);
+  try { return format(timezone); }
+  catch { return format("UTC"); }
 }
 
 async function ownerContext(env: Env, ownerId: string): Promise<OwnerContext> {
@@ -38,6 +44,29 @@ async function ownerContext(env: Env, ownerId: string): Promise<OwnerContext> {
     .bind(ownerId).first<{ name: string | null; email: string | null; timezone: string | null }>();
   const name = owner?.name?.trim() || "ME3";
   return { name, firstName: firstName(name), email: owner?.email || null, timezone: owner?.timezone || "UTC" };
+}
+
+/**
+ * What the buyer is told. A booking's times are given in the offer's own timezone, the one the
+ * booking page and the booking emails use, not the owner's profile timezone.
+ */
+async function buyerView(env: Env, hold: WaitingHold, owner: OwnerContext): Promise<OwnerContext> {
+  if (hold.item.kind === "order") return owner;
+  try {
+    const booking = await env.DB.prepare("SELECT offer_id, booking_type FROM bookings WHERE id = ?")
+      .bind(hold.item.id).first<{ offer_id: string | null; booking_type: string | null }>();
+    const site = await getSiteById(env, hold.siteId);
+    const profile = site ? await loadSiteProfileForCommerce(env, site) : null;
+    const bookIntent = profile?.intents?.book as CoreBookIntent | undefined;
+    if (!booking?.offer_id || !bookIntent) return owner;
+    const timezone = booking.booking_type === "class" || booking.booking_type === "retreat"
+      ? resolveEventBookingOffer(bookIntent, booking.booking_type, booking.offer_id)?.timezone
+      : resolveOneToOneBookingOffer(bookIntent, booking.offer_id)?.availability.timezone;
+    return timezone ? { ...owner, timezone: resolveTimeZone(timezone) } : owner;
+  } catch (error) {
+    console.error("Pay directly: could not read the offer's timezone:", error);
+    return owner;
+  }
 }
 
 function rows(hold: WaitingHold, owner: OwnerContext): Array<[string, string]> {
@@ -60,6 +89,7 @@ async function payLink(env: Env, hold: WaitingHold): Promise<{ label: string; ur
 async function sendBuyerReminder(env: Env, ownerId: string, hold: WaitingHold, owner: OwnerContext, stamp: string) {
   const { item } = hold;
   const link = await payLink(env, hold);
+  const buyer = await buyerView(env, hold, owner);
   return sendPayDirectlyNotice(env, ownerId, {
     operationId: `pay-directly:${item.reference}:reminder:${stamp}`,
     kind: "buyer_reminder",
@@ -71,12 +101,12 @@ async function sendBuyerReminder(env: Env, ownerId: string, hold: WaitingHold, o
     greeting: `Hi ${firstName(item.customerName)},`,
     paragraphs: [
       `${owner.firstName} is still holding your ${thing(hold)} and has not had your payment yet.`,
-      item.heldUntil ? `It is held until ${when(item.heldUntil, owner.timezone)}. After that it is released.` : "",
+      item.heldUntil ? `It is held until ${when(item.heldUntil, buyer.timezone)}. After that it is released.` : "",
       link
         ? `If you have already paid, tap I’ve paid on the payment page so ${owner.firstName} knows to look for it.`
         : `The payment details are in the earlier email. If you have already paid, reply to this email so ${owner.firstName} knows to look for it.`,
     ].filter(Boolean),
-    rows: rows(hold, owner),
+    rows: rows(hold, buyer),
     link,
     signature: owner.name,
   });
@@ -147,7 +177,7 @@ async function releaseHold(env: Env, ownerId: string, hold: WaitingHold, owner: 
         : `${owner.firstName} has not received your payment, so your booking was released and the time is open to others. There is nothing to pay.`,
       `If you have already paid, reply to this email and ${owner.firstName} will sort it out with you.`,
     ],
-    rows: rows(hold, owner),
+    rows: rows(hold, await buyerView(env, hold, owner)),
     signature: owner.name,
   });
   if (buyer.status === "failed") console.error("Pay-directly release email failed:", buyer.error);
@@ -320,6 +350,7 @@ export async function restoreReleasedBooking(env: Env, ownerId: string, referenc
 
   const hold = await findHold(env, ownerId, reference, now);
   const owner = await ownerContext(env, ownerId);
+  const buyerTimes = await buyerView(env, hold, owner);
   const link = await payLink(env, hold);
   const sent = await sendPayDirectlyNotice(env, ownerId, {
     operationId: `pay-directly:${reference}:restored:${stamp}`,
@@ -332,9 +363,9 @@ export async function restoreReleasedBooking(env: Env, ownerId: string, referenc
     greeting: `Hi ${firstName(hold.item.customerName)},`,
     paragraphs: [
       `${owner.firstName} has put your booking back. It is confirmed once ${owner.firstName} has your payment.`,
-      hold.item.heldUntil ? `It is held until ${when(hold.item.heldUntil, owner.timezone)}.` : "",
+      hold.item.heldUntil ? `It is held until ${when(hold.item.heldUntil, buyerTimes.timezone)}.` : "",
     ].filter(Boolean),
-    rows: rows(hold, owner),
+    rows: rows(hold, buyerTimes),
     link,
     signature: owner.name,
   });
