@@ -16,6 +16,10 @@ import {
 // prepaid AI Gateway credits with Unified Billing (me3-ahsk.5).
 export const DEFAULT_WORKERS_AI_TEXT_MODEL = "@cf/deepseek-ai/deepseek-v4.1-flash-1017";
 const BYOK_DEFAULT_CLAUDE_MODEL = "claude-sonnet-5.5";
+// No longer offered: GLM 4.7 Flash invents people search results and claims
+// bookings it never made (me3-4wak, me3-8yg8). A saved default on it falls
+// back to the recommended model.
+const RETIRED_TEXT_MODELS = new Set(["@cf/zai-org/glm-4.7-flash", "zai-org/glm-4.7-flash"]);
 
 export const AI_ROUTE_IDS = [
   "default",
@@ -545,7 +549,7 @@ function resolveRoute(
       ? "environment"
       : "recommended";
   const model =
-    normalizeModel(storedDefault?.model) ||
+    normalizeStoredModel(storedDefault?.model) ||
     envModel ||
     (byokDefault ? BYOK_DEFAULT_CLAUDE_MODEL : null) ||
     inheritedRoute?.model ||
@@ -584,6 +588,11 @@ function normalizeModel(value: unknown): string | null {
   const model = value.trim();
   if (!model || model.length > 160) return null;
   return model;
+}
+
+function normalizeStoredModel(value: unknown): string | null {
+  const model = normalizeModel(value);
+  return model && !RETIRED_TEXT_MODELS.has(model.toLowerCase()) ? model : null;
 }
 
 type ResolvedTextGenerationRoute = {

@@ -86,17 +86,6 @@ export const AI_AGENT_MODEL_OPTIONS: AiAgentModelOption[] = [
       "DeepSeek V4.1 Flash on Workers AI: the recommended no-key model for everyday chat, tool use and images.",
   },
   {
-    id: "workers-glm-4-7-flash",
-    label: "GLM 4.7 Flash",
-    providerId: "workers-ai",
-    model: "@cf/zai-org/glm-4.7-flash",
-    runtimeLabel: "Cloudflare Workers AI",
-    costLabel: "Fast",
-    capabilities: ["text", "long-context", "reasoning", "tool-use"],
-    description:
-      "Small GLM model on Workers AI for dialogue and instruction following; weaker with tools.",
-  },
-  {
     id: "workers-gemma-4-26b",
     label: "Gemma 4 26B",
     providerId: "workers-ai",
