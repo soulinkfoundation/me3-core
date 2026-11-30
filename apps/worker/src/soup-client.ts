@@ -109,6 +109,8 @@ export type NewsStory = {
   sharedBy?: { count: number; handles: string[] };
   /** Which of the owner's base feelings it serves (Soup's `feeling`). */
   feeling?: "hopeful" | "motivated" | "know" | "connected";
+  /** For what's on: when it starts and where, when Soup knows (thehumansoup-5f7). */
+  event?: { startsAt: string; venue?: string; price?: string };
 };
 /** What Soup left out for this request (thehumansoup-lnf.40.20): counts only, never the stories. */
 export type NewsSkimmed = { fearOutrage: number; sponsored: number; aiFiller: number; sourcesLookedAt: number | null };
@@ -126,6 +128,8 @@ export type NewsToday = {
   frontPage: NewsStory[];
   byTopic: Array<{ topic: string; stories: NewsStory[] }>;
   local: NewsStory[];
+  /** What's on in the owner's town (thehumansoup-5f7). Empty while Soup is older. */
+  whatsOn?: NewsStory[];
   media: NewsStory[];
   /** The newest piece from each voice the owner follows. Empty when none were sent or Soup is older. */
   followed?: NewsStory[];
@@ -180,6 +184,12 @@ function readNewsStories(value: unknown): NewsStory[] {
       story.sharedBy = { count: Math.max(shared.count, handles.length), handles };
     }
     if (typeof row.feeling === "string" && NEWS_FEELING_WORDS.has(row.feeling)) story.feeling = row.feeling;
+    const event = row.event as { startsAt?: unknown; venue?: unknown; price?: unknown } | null | undefined;
+    if (event && typeof event === "object" && typeof event.startsAt === "string" && !Number.isNaN(Date.parse(event.startsAt))) {
+      const text = (value: unknown) => typeof value === "string" && value.trim() ? value.replace(/\s+/g, " ").trim().slice(0, 80) : undefined;
+      const venue = text(event.venue), price = text(event.price);
+      story.event = { startsAt: event.startsAt, ...(venue ? { venue } : {}), ...(price ? { price } : {}) };
+    }
     return story.headline ? [story] : [];
   });
 }
@@ -205,6 +215,7 @@ export function readNewsToday(data: unknown): NewsToday {
       return row && typeof row.topic === "string" ? [{ topic: row.topic.toLowerCase(), stories: readNewsStories(row.stories) }] : [];
     }),
     local: readNewsStories(raw.local),
+    whatsOn: readNewsStories(raw.whatsOn),
     media: readNewsStories(raw.media),
     followed: readNewsStories(raw.followed),
     skimmed: readSkimmed(raw.skimmed),

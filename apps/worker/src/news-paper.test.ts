@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { newsPatchFromAgent } from "./agent-soup";
-import { bowlFor, cleanSummary, clockTime, countPaper, layoutPaper, paperPieces, noteAddsSomething, newsBuildDue, newsDueMinutes, newsFromSearch, readPaperPicks, sameEvent, shouldBuildPaper, toNewsCandidates, writeNewsPicks } from "./news-paper";
+import { bowlFor, cleanSummary, clockTime, countPaper, layoutPaper, newsPageOrder, paperPieces, noteAddsSomething, newsBuildDue, newsDueMinutes, newsFromSearch, readPaperPicks, sameEvent, shouldBuildPaper, toNewsCandidates, writeNewsPicks } from "./news-paper";
 import { applyNewsPatch, defaultNewsPrefs, describeNewsSettings, goalsFromMission, newsIsSetUp } from "./news-settings";
 import { newsPrefsFromSoup } from "./news-migrate";
 import { NEWS_PUSH_TITLE, newsPushBody, newsPushDue } from "./news-push";
-import { cityFromTimezone, cleanCityName, countryFromTimezone, describeWeather, geocodeCity } from "./news-weather";
+import { cityFromTimezone, cleanCityName, countryFromTimezone, describeDay, describeWeather, geocodeCity } from "./news-weather";
 import { SoupUnavailableError, newsTodayQuery, readNewsToday, type SoupClient } from "./soup-client";
 import { emptySoupTaste, readNewsPrefs, snapNewsTime, type SoupTaste } from "./soup-taste";
 import { NEWS_FIXTURE_COACH, NEWS_FIXTURE_FOUNDER, newsFixtureFor } from "./testing/news-today.fixture";
@@ -63,9 +63,9 @@ describe("news build window", () => {
 
 describe("news layout", () => {
   it("lays out six pages for the founder and the coach from the contract fixture", () => {
-    for (const [fixture, taste, workLead, local] of [
-      [NEWS_FIXTURE_FOUNDER, founderTaste(), "EU agrees first rules for AI agents that spend money for people", "Luas Green line closed this weekend for works"],
-      [NEWS_FIXTURE_COACH, coachTaste(), "ICF asks coaches to get consent before using AI note-takers", "Galway Christmas market opens next Friday in Eyre Square"],
+    for (const [fixture, taste, workLead, local, stories] of [
+      [NEWS_FIXTURE_FOUNDER, founderTaste(), "EU agrees first rules for AI agents that spend money for people", "Luas Green line closed this weekend for works", 10],
+      [NEWS_FIXTURE_COACH, coachTaste(), "ICF asks coaches to get consent before using AI note-takers", "Salthill promenade works finish early, with the new swim steps open this week", 16],
     ] as const) {
       const candidates = toNewsCandidates(fixture, taste);
       const result = layoutPaper(candidates, {}, extras)!;
@@ -79,8 +79,32 @@ describe("news layout", () => {
       expect(result.pages.topics!.stories).toHaveLength(2);
       expect(new Set(result.pages.topics!.stories.map(story => story.tag)).size).toBe(2);
       expect(result.pages.near!.local!.headline).toBe(local);
-      expect(countPaper(result.pages, fixture.meta.considered)).toMatchObject({ pages: 6, stories: 10 });
+      expect(countPaper(result.pages, fixture.meta.considered)).toMatchObject({ pages: 6, stories });
     }
+  });
+
+  it("fills Near you: three local stories, what's on by start time, and a good thing from town (me3-6ptk.25)", () => {
+    const candidates = toNewsCandidates(NEWS_FIXTURE_COACH, coachTaste());
+    const ids = candidates.local.map(story => story.id);
+    const near = layoutPaper(candidates, { local: [ids[2], ids[0]] }, { ...extras, good: null })!.pages.near!;
+    expect(near.local!.headline).toMatch(/^Two new cafés/);
+    expect(near.more!.map(story => story.headline)).toEqual(["Salthill promenade works finish early, with the new swim steps open this week", "Bus Éireann adds late buses on the 401 to Knocknacarra"]);
+    expect(near.whatsOn!.map(story => story.headline)).toEqual(["Trad session at Tig Cóilí", "Galway Film Society: Sunday matinee", "Galway Christmas market opens next Friday in Eyre Square"]);
+    expect(near.whatsOn![0].event).toEqual({ startsAt: "2026-11-13T20:00:00Z", venue: "Mainguard Street", price: "Free" });
+    expect(near.good!.headline).toBe("Claddagh neighbours knit 300 hats for the RNLI crew");
+  });
+
+  it("orders the pages by the lead feeling, the Picture House early and the big stories last (me3-6ptk.25)", () => {
+    const candidates = toNewsCandidates(NEWS_FIXTURE_COACH, coachTaste());
+    const order = (base: Array<"hopeful" | "motivated" | "know" | "connected">) => layoutPaper(candidates, {}, { ...extras, base })!.pages.order;
+    expect(order(["connected", "hopeful"])).toEqual(["near", "media", "work", "topics", "front"]);
+    expect(order(["hopeful"])).toEqual(["media", "near", "work", "topics", "front"]);
+    expect(order(["motivated"])).toEqual(["work", "media", "near", "topics", "front"]);
+    expect(order(["know"])).toEqual(["front", "media", "near", "work", "topics"]);
+    expect(order([])).toEqual(["media", "near", "work", "topics", "front"]);
+    // Only pages the paper has; a front-only paper is just the front.
+    expect(newsPageOrder({ front: { lead: {} as never, briefs: [] }, work: null, media: null, topics: null, near: null }, ["connected"])).toEqual(["front"]);
+    expect(layoutPaper(candidates, null, extras)!.pages.order).toEqual(["front"]);
   });
 
   it("still delivers a front page when the picks fail", () => {
@@ -92,7 +116,7 @@ describe("news layout", () => {
   });
 
   it("has nothing to print when Soup offered nothing", () => {
-    expect(layoutPaper({ front: [], work: [], mine: [], local: [], media: [], considered: 0 }, null, extras)).toBeNull();
+    expect(layoutPaper({ front: [], work: [], mine: [], local: [], whatsOn: [], media: [], considered: 0 }, null, extras)).toBeNull();
   });
 
   it("never prints the same event twice, even when the model picks both outlets", () => {
@@ -170,6 +194,9 @@ describe("news picks", () => {
     expect(picks.video).toBeUndefined();
     expect(picks.listen).toEqual({ id: "c" });
     expect(picks.topics).toEqual([]);
+    // Older answers name one local story as an object; newer ones up to three ids.
+    expect(picks.local).toEqual(["a"]);
+    expect(readPaperPicks({ lead: { id: "a" }, local: ["c", "nope", "b", "a", "b"] }, ids)!.local).toEqual(["c", "b", "a"]);
     expect(readPaperPicks({ lead: { id: "nope" } }, ids)).toBeNull();
     expect(readPaperPicks("nope", ids)).toBeNull();
   });
@@ -207,7 +234,10 @@ describe("what reaches Soup for news", () => {
     expect(news.frontPage[0].image).toBeUndefined();
     expect(news.byTopic).toEqual([{ topic: "ai agents", stories: [] }]);
     expect(news.meta).toEqual({ considered: 0, grouped: false });
-    expect(newsFixtureFor({ city: "Galway" }).local[0].headline).toMatch(/Galway/);
+    expect(newsFixtureFor({ city: "Galway" }).local[0].topics).toContain("galway");
+    const read = readNewsToday({ whatsOn: [{ id: "e", headline: "Gig", url: "https://example.com/e", event: { startsAt: "2026-12-01T20:00:00Z", venue: "  Róisín   Dubh ", price: 7 } }, { id: "f", headline: "Bad date", url: "https://example.com/f", event: { startsAt: "soon" } }] });
+    expect(read.whatsOn!.map(story => story.event)).toEqual([{ startsAt: "2026-12-01T20:00:00Z", venue: "Róisín Dubh" }, undefined]);
+    expect(readNewsToday({}).whatsOn).toEqual([]);
   });
 });
 
@@ -321,6 +351,17 @@ describe("news place and weather", () => {
   it("says the weather the way a person would", () => {
     expect(describeWeather({ code: 3, temp: 10.6, windMax: 55, tomorrowCode: 61 })).toEqual({ emoji: "🌥️", temp: "11°", text: "Cloudy, strong wind, rain tomorrow" });
     expect(describeWeather({ code: 999, temp: 4 }).text).toBe("Cloudy");
+    // The day in three parts for Near you (me3-6ptk.25): the wettest hour speaks for each part.
+    const times = Array.from({ length: 48 }, (_, hour) => `2026-11-30T${String(hour % 24).padStart(2, "0")}:00`).map((time, index) => index >= 24 ? time.replace("11-30", "12-01") : time);
+    const codes = times.map((_, index) => index % 24 < 12 ? (index % 24 === 9 ? 80 : 3) : index % 24 < 18 ? 2 : 0);
+    const temps = times.map((_, index) => index % 24 < 12 ? 8 : index % 24 < 18 ? 10 : 6);
+    expect(describeDay({ times, temps, codes, date: "2026-11-30", sunset: "2026-11-30T16:31", windMax: 12 })).toEqual({
+      periods: [{ label: "Morning", emoji: "🌧️", temp: "8°" }, { label: "Afternoon", emoji: "🌤️", temp: "10°" }, { label: "Evening", emoji: "🌙", temp: "6°" }],
+      sunset: "16:31",
+      summary: "Showers this morning, mostly clear by the afternoon, clear by evening.",
+    });
+    expect(describeDay({ times, temps, codes: times.map(() => 61), date: "2026-11-30" }).summary).toBe("Rain all day.");
+    expect(describeDay({ times: [], temps: [], codes: [], date: "2026-11-30" })).toEqual({});
   });
 });
 

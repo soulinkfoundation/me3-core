@@ -46,7 +46,11 @@ export type PaperStory = {
   sharedBy?: { count: number; handles: string[] };
   /** Which of the owner's feelings it serves, shown as a small tag. */
   feeling?: NewsFeeling;
+  /** What's on: when it starts and where. Only then does the page print a date block. */
+  event?: { startsAt: string; venue?: string; price?: string };
 };
+/** The pages a paper can have, the end page aside. */
+export type NewsPageKind = "near" | "media" | "work" | "topics" | "front";
 export type NewsPaperPages = {
   front: { lead: PaperStory; briefs: PaperStory[] };
   work: { topics: string[]; stories: PaperStory[] } | null;
@@ -54,7 +58,14 @@ export type NewsPaperPages = {
   /** `listens`: the Listen strip, new episodes from voices the owner follows, after the one ME3 picked. */
   media: { video: PaperStory | null; listen: PaperStory | null; more?: PaperStory[]; listens?: PaperStory[] } | null;
   topics: { stories: PaperStory[] } | null;
-  near: { city: string | null; weather: NewsWeather | null; local: PaperStory | null; good: PaperStory | null } | null;
+  /** `more`: up to two more local stories after `local`. `whatsOn`: up to three things on in town. */
+  near: { city: string | null; weather: NewsWeather | null; local: PaperStory | null; more?: PaperStory[]; whatsOn?: PaperStory[]; good: PaperStory | null } | null;
+  /**
+   * The pages in reading order, the end page aside (me3-6ptk.25). The owner's lead feeling picks page
+   * one; the Picture House is always first or second and the big stories (front) come last unless
+   * In the know leads. Missing on papers made before, which read in the old order.
+   */
+  order?: NewsPageKind[];
 };
 export type NewsRating = "fire" | "ok" | "sleepy";
 export type NewsPaperCounts = { pages: number; stories: number; videos: number; minutes: number; considered: number };
@@ -118,6 +129,9 @@ const NOTE_MAX = 140;
 const WORK_STORIES = 3;
 const TOPIC_STORIES = 4;
 const BRIEFS = 4;
+/** Local stories on Near you: a lead and two more. */
+const LOCAL_STORIES = 3;
+const WHATS_ON = 3;
 /** Videos after the one ME3 picked, each short enough for a morning. */
 const MORE_VIDEOS = 2;
 const MORE_VIDEO_MAX_SECONDS = 30 * 60;
@@ -132,6 +146,7 @@ export type NewsCandidates = {
   work: Array<{ topic: string; stories: NewsStory[] }>;
   mine: Array<{ topic: string; stories: NewsStory[] }>;
   local: NewsStory[];
+  whatsOn: NewsStory[];
   media: NewsStory[];
   considered: number;
   /** Ids of pieces from voices the owner follows. */
@@ -159,6 +174,7 @@ export function toNewsCandidates(news: NewsToday, taste: Pick<SoupTaste, "workTo
     work: lane(taste.workTopics.map(topic => topic.topic)),
     mine: [...(followedRead.length ? [{ topic: FOLLOWED_LANE, stories: followedRead }] : []), ...lane(taste.interests)],
     local: news.local.filter(keep),
+    whatsOn: (news.whatsOn || []).filter(keep),
     media: [...followed.filter(story => story.medium !== "read"), ...news.media.filter(story => keep(story) && !followedIds.has(story.id))],
     considered: news.meta.considered,
     followed: [...followedIds],
@@ -199,7 +215,7 @@ export async function newsFromSearch(client: SoupClient, topics: string[], optio
     }
     return { topic, stories };
   });
-  return { contractVersion: null, frontPage: [], byTopic, local: [], media, meta: { considered: seen.size, grouped: false } };
+  return { contractVersion: null, frontPage: [], byTopic, local: [], whatsOn: [], media, meta: { considered: seen.size, grouped: false } };
 }
 
 async function gatherNews(env: Env, client: SoupClient, taste: SoupTaste, prefs: NewsPrefs, exclude: string[], now: Date, timezone: string | null): Promise<NewsToday> {
@@ -229,7 +245,7 @@ export type PaperPicks = {
   video?: { id: string; note?: string };
   listen?: { id: string };
   topics?: string[];
-  local?: { id: string };
+  local?: string[];
 };
 
 const idNote = { type: "object", properties: { id: { type: "string" }, note: { type: "string", description: `Only when the story touches the owner's work, calendar or projects: one plain sentence of at most ${NOTE_MAX} characters. Leave out otherwise.` } }, required: ["id"], additionalProperties: false } as const;
@@ -248,7 +264,7 @@ const layoutTool: AgentTool = {
       video: idNote,
       listen: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
       topics: { type: "array", maxItems: TOPIC_STORIES, items: { type: "string" }, description: "Stories for the owner's own topics, by id: one from each topic before a second from any, two per topic at most." },
-      local: { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false },
+      local: { type: "array", maxItems: LOCAL_STORIES, items: { type: "string" }, description: "Up to three stories from the owner's town, by id, the one that matters most first." },
     },
     required: ["lead"],
     additionalProperties: false,
@@ -261,7 +277,7 @@ const layoutTool: AgentTool = {
 const LAYOUT_PROMPT = [
   "You lay out the morning paper for the owner of a personal assistant called ME3.",
   "You are given today's candidate stories in sections (front, work, mine, local, media), the owner's topics, their coming week (calendar and open tasks) and the owner snapshot (mission, goals, projects, memories).",
-  "Pick by id only, each story once: a front-page lead and four more front-page stories that matter most today; up to three work stories; one video and one thing to listen to from media; up to four stories for the owner's own topics, one from each topic before a second from any; one local story.",
+  "Pick by id only, each story once: a front-page lead and four more front-page stories that matter most today; up to three work stories; one video and one thing to listen to from media; up to four stories for the owner's own topics, one from each topic before a second from any; up to three local stories.",
   "Different outlets often report the same event: pick it once and never place two stories about the same event.",
   "The paper is calm and constructive by design. Give the real news that matters, in proportion, but leave out what only frightens or enrages: crime of the day, freak deaths, celebrity misfortune, culture-war rows. Prefer stories that explain, show progress or help the owner act. A story under a topic must really be about that topic, not share a word with it. Weigh the owner's life situation and mission from the snapshot when choosing.",
   "Most stories get no note. A note that only says the story matches one of the owner's topics or interests is not a note: leave it out. Write a note only when a story clearly touches something specific in the snapshot, calendar or tasks (a named project, a trip, a session, a blocked task), and say what it changes for the owner in one plain sentence. Never invent facts that are not given. No emoji, no hype, no advice about feelings or health, and never mention the Wheel of Life, scores or areas.",
@@ -301,7 +317,8 @@ export function readPaperPicks(value: unknown, candidateIds: Iterable<string>): 
   const video = one(raw.video); if (video) picks.video = video;
   const listen = id(raw.listen); if (listen) picks.listen = { id: listen };
   picks.topics = ids(raw.topics, TOPIC_STORIES);
-  const local = id(raw.local); if (local) picks.local = { id: local };
+  // Older answers name one local story as an object.
+  picks.local = Array.isArray(raw.local) ? ids(raw.local, LOCAL_STORIES) : [id(raw.local)].filter((found): found is string => !!found);
   return picks.lead || picks.work.length || picks.briefs.length ? picks : null;
 }
 
@@ -325,7 +342,7 @@ export async function writeNewsPicks(
         ownerWork: input.occupation || undefined,
         topics: { work: input.taste.workTopics.map(topic => topic.topic), mine: input.taste.interests, lessOf: input.taste.lessOf },
         yesterday: input.lastRating === "sleepy" ? "The owner found yesterday's paper dull." : input.lastRating === "fire" ? "The owner loved yesterday's paper." : undefined,
-        candidates: { front: input.candidates.front.slice(0, 10).map(brief), work: lane(input.candidates.work), mine: lane(input.candidates.mine), local: input.candidates.local.slice(0, 6).map(brief), media: input.candidates.media.slice(0, 8).map(brief) },
+        candidates: { front: input.candidates.front.slice(0, 10).map(brief), work: lane(input.candidates.work), mine: lane(input.candidates.mine), local: input.candidates.local.slice(0, 8).map(brief), media: input.candidates.media.slice(0, 8).map(brief) },
         comingWeek: input.week,
         ownerSnapshot: input.ownerSnapshot.slice(0, 6_000),
       }) },
@@ -388,7 +405,7 @@ function toPaperStory(story: NewsStory, given: { tag?: string; note?: string; ac
     ...(extra.tag ? { tag: extra.tag } : {}), ...(extra.note ? { note: extra.note } : {}), ...(extra.action ? { action: extra.action } : {}),
     ...(minutes ? { minutes } : {}), ...(story.embedUrl ? { embedUrl: story.embedUrl } : {}),
     ...(story.audioUrl ? { audioUrl: story.audioUrl } : {}), ...(story.sharedBy ? { sharedBy: story.sharedBy } : {}),
-    ...(story.feeling ? { feeling: story.feeling } : {}),
+    ...(story.feeling ? { feeling: story.feeling } : {}), ...(story.event ? { event: story.event } : {}),
   };
 }
 
@@ -400,7 +417,18 @@ function roundRobin(entries: Array<{ topic: string; stories: NewsStory[] }>): Ar
   return out;
 }
 
-export type LayoutExtras = { labels: Record<string, string>; city: string | null; weather: NewsWeather | null; good: NewsStory | null };
+export type LayoutExtras = { labels: Record<string, string>; city: string | null; weather: NewsWeather | null; good: NewsStory | null; base?: NewsFeeling[] };
+
+const LEAD_PAGE: Record<NewsFeeling, NewsPageKind> = { connected: "near", hopeful: "media", motivated: "work", know: "front" };
+/**
+ * Reading order (me3-6ptk.25): the lead feeling picks page one, then the Picture House, Near you,
+ * work and topics, with the big stories last. Only pages the paper has.
+ */
+export function newsPageOrder(pages: Omit<NewsPaperPages, "order">, base: NewsFeeling[] = []): NewsPageKind[] {
+  const first = base[0] ? LEAD_PAGE[base[0]] : "media";
+  const has = (kind: NewsPageKind) => kind === "front" || Boolean(pages[kind]);
+  return [first, ...(["media", "near", "work", "topics", "front"] as const).filter(kind => kind !== first)].filter(has);
+}
 
 /**
  * Turns candidates and the model's picks into pages. Picks that are missing, repeated or about an
@@ -425,7 +453,7 @@ export function layoutPaper(candidates: NewsCandidates, picks: PaperPicks | null
   const briefs: PaperStory[] = [];
   for (let index = 0; index < BRIEFS; index++) { const story = take(frontPool, picks?.briefs?.[index]); if (story) briefs.push(toPaperStory(story)); }
   const front = { lead: toPaperStory(lead, { note: picks?.lead?.id === lead.id ? picks.lead.note : undefined }), briefs };
-  if (!picks) return { pages: { front, work: null, media: null, topics: null, near: null }, frontOnly: true };
+  if (!picks) return { pages: { front, work: null, media: null, topics: null, near: null, order: ["front"] }, frontOnly: true };
 
   const label = (topic: string) => newsTopicLabel(topic, extras.labels);
   const workPool = readable(work);
@@ -465,27 +493,40 @@ export function layoutPaper(candidates: NewsCandidates, picks: PaperPicks | null
     topicStories.push(toPaperStory(story, { tag: label(topicOf.get(story.id)!) }));
   }
 
-  const local = take(candidates.local, picks.local?.id);
-  const good = extras.good && free(extras.good) ? extras.good : null;
-  const near = local || good || extras.weather ? { city: extras.city, weather: extras.weather, local: local ? toPaperStory(local) : null, good: good ? toPaperStory(good) : null } : null;
+  const locals: NewsStory[] = [];
+  for (let index = 0; index < LOCAL_STORIES; index++) { const story = take(candidates.local, picks.local?.[index]); if (story) locals.push(story); }
+  const whatsOn: NewsStory[] = [];
+  // What's on in date order when Soup gives dates, else in Soup's order.
+  const startOf = (story: NewsStory) => story.event ? Date.parse(story.event.startsAt) : Number.MAX_SAFE_INTEGER;
+  const onPool = [...candidates.whatsOn].sort((a, b) => startOf(a) - startOf(b));
+  while (whatsOn.length < WHATS_ON) { const story = take(onPool); if (!story) break; whatsOn.push(story); }
+  // One good thing from the owner's own town first: a hopeful or community story still unplaced.
+  const goodHere = candidates.local.find(story => free(story) && (story.feeling === "hopeful" || story.feeling === "connected"));
+  const good = goodHere || (extras.good && free(extras.good) ? extras.good : null);
+  if (good) placed.push(good);
+  const [local, ...moreLocal] = locals;
+  const near = local || good || whatsOn.length || extras.weather ? {
+    city: extras.city, weather: extras.weather, local: local ? toPaperStory(local) : null,
+    ...(moreLocal.length ? { more: moreLocal.map(story => toPaperStory(story)) } : {}),
+    ...(whatsOn.length ? { whatsOn: whatsOn.map(story => toPaperStory(story)) } : {}),
+    good: good ? toPaperStory(good) : null,
+  } : null;
 
-  return {
-    frontOnly: false,
-    pages: {
-      front,
-      work: workStories.length ? { topics: candidates.work.map(entry => label(entry.topic)), stories: workStories } : null,
-      media: video || listen || listens.length ? {
-        video: video ? toPaperStory(video, { note: picks.video?.id === video.id ? picks.video.note : undefined }) : null, listen: listen ? toPaperStory(listen) : null,
-        ...(moreVideos.length ? { more: moreVideos.map(story => toPaperStory(story)) } : {}), ...(listens.length ? { listens: listens.map(story => toPaperStory(story)) } : {}),
-      } : null,
-      topics: topicStories.length ? { stories: topicStories } : null,
-      near,
-    },
+  const sections = {
+    front,
+    work: workStories.length ? { topics: candidates.work.map(entry => label(entry.topic)), stories: workStories } : null,
+    media: video || listen || listens.length ? {
+      video: video ? toPaperStory(video, { note: picks.video?.id === video.id ? picks.video.note : undefined }) : null, listen: listen ? toPaperStory(listen) : null,
+      ...(moreVideos.length ? { more: moreVideos.map(story => toPaperStory(story)) } : {}), ...(listens.length ? { listens: listens.map(story => toPaperStory(story)) } : {}),
+    } : null,
+    topics: topicStories.length ? { stories: topicStories } : null,
+    near,
   };
+  return { frontOnly: false, pages: { ...sections, order: newsPageOrder(sections, extras.base) } };
 }
 
 export function countPaper(pages: NewsPaperPages, considered: number): NewsPaperCounts {
-  const stories = 1 + pages.front.briefs.length + (pages.work?.stories.length || 0) + (pages.topics?.stories.length || 0) + (pages.near?.local ? 1 : 0) + (pages.near?.good ? 1 : 0);
+  const stories = 1 + pages.front.briefs.length + (pages.work?.stories.length || 0) + (pages.topics?.stories.length || 0) + (pages.near?.local ? 1 : 0) + (pages.near?.more?.length || 0) + (pages.near?.whatsOn?.length || 0) + (pages.near?.good ? 1 : 0);
   const sections = 1 + [pages.work, pages.media, pages.topics, pages.near].filter(Boolean).length;
   // Every paper ends with its own last page.
   return { pages: sections + 1, stories, videos: (pages.media?.video ? 1 : 0) + (pages.media?.more?.length || 0), minutes: Math.max(1, Math.round(stories * 0.6 + (pages.media ? 1 : 0))), considered };
@@ -493,7 +534,7 @@ export function countPaper(pages: NewsPaperPages, considered: number): NewsPaper
 
 /** Every piece printed in the paper, once each. */
 export function paperPieces(pages: NewsPaperPages): PaperStory[] {
-  const all = [pages.front.lead, ...pages.front.briefs, ...(pages.work?.stories || []), pages.media?.video, pages.media?.listen, ...(pages.media?.more || []), ...(pages.media?.listens || []), ...(pages.topics?.stories || []), pages.near?.local, pages.near?.good];
+  const all = [pages.front.lead, ...pages.front.briefs, ...(pages.work?.stories || []), pages.media?.video, pages.media?.listen, ...(pages.media?.more || []), ...(pages.media?.listens || []), ...(pages.topics?.stories || []), pages.near?.local, ...(pages.near?.more || []), ...(pages.near?.whatsOn || []), pages.near?.good];
   const seen = new Set<string>();
   return all.filter((story): story is PaperStory => !!story && !seen.has(story.id) && !!seen.add(story.id));
 }
@@ -501,7 +542,7 @@ export function paperPieces(pages: NewsPaperPages): PaperStory[] {
 /** The food label for a laid-out paper: what went in, what came out, and what Soup skimmed off. */
 export function bowlFor(pages: NewsPaperPages, candidates: NewsCandidates, input: { skimmed: NewsSkimmed | null | undefined; prefs: Pick<NewsPrefs, "base" | "bigStories" | "follows" | "labels">; sauce: string[] }): NewsBowl {
   const pieces = paperPieces(pages);
-  const gathered = [...candidates.front, ...candidates.work.flatMap(entry => entry.stories), ...candidates.mine.flatMap(entry => entry.stories), ...candidates.local, ...candidates.media];
+  const gathered = [...candidates.front, ...candidates.work.flatMap(entry => entry.stories), ...candidates.mine.flatMap(entry => entry.stories), ...candidates.local, ...candidates.whatsOn, ...candidates.media];
   const sourceNames = new Set(gathered.map(story => story.sources[0]?.name?.toLowerCase()).filter(Boolean));
   const followed = new Set(candidates.followed || []);
   const feelings: Partial<Record<NewsFeeling, number>> = {};
@@ -576,7 +617,7 @@ async function shownStoryIds(env: Env, ownerId: string, now: Date): Promise<stri
   for (const row of rows.results || []) {
     const pages = (parseJsonRecord(row.paper_json) as { pages?: NewsPaperPages }).pages;
     if (!pages?.front?.lead) continue;
-    for (const story of [pages.front.lead, ...pages.front.briefs, ...(pages.work?.stories || []), pages.media?.video, pages.media?.listen, ...(pages.media?.more || []), ...(pages.topics?.stories || []), pages.near?.local, pages.near?.good]) if (story) ids.add(story.id);
+    for (const story of paperPieces(pages)) ids.add(story.id);
   }
   return [...ids];
 }
@@ -641,7 +682,7 @@ export async function composeNewsPaper(env: Env, ownerId: string, options: Compo
     ]);
     // Local development on the fixture has no model to ask, so the fixture brings the mockup's picks.
     const picks = modelPicks ?? (env.ME3_SOUP_NEWS_FIXTURE && news.frontPage.length ? readPaperPicks(newsFixturePicks(news, { city: prefs.city }), allCandidateIds(candidates)) : null);
-    const laidOut = layoutPaper(candidates, picks, { labels: prefs.labels, city: prefs.city, weather, good });
+    const laidOut = layoutPaper(candidates, picks, { labels: prefs.labels, city: prefs.city, weather, good, base: prefs.base });
     if (!laidOut) return fail("Nothing to lead with");
     const counts = countPaper(laidOut.pages, candidates.considered);
     const bowl = bowlFor(laidOut.pages, candidates, { skimmed: news.skimmed, prefs, sauce: [...taste.workTopics.map(topic => topic.topic), ...taste.interests] });

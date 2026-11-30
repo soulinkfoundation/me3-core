@@ -71,7 +71,7 @@ function digest(paper: NewsPaper) {
     yourWork: (paper.pages.work?.stories || []).map(line),
     watchAndListen: [paper.pages.media?.video, paper.pages.media?.listen].map(line).filter(Boolean),
     yourTopics: (paper.pages.topics?.stories || []).map(line),
-    nearYou: [paper.pages.near?.local, paper.pages.near?.good].map(line).filter(Boolean),
+    nearYou: [paper.pages.near?.local, ...(paper.pages.near?.more || []), ...(paper.pages.near?.whatsOn || []), paper.pages.near?.good].map(line).filter(Boolean),
   };
 }
 
