@@ -1,8 +1,13 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, watch } from "vue";
+import { ref, computed, onBeforeUnmount, onMounted, watch } from "vue";
 import { useSitesStore, type DomainStatus } from "../stores/sites";
 import ConfirmationDialog from "./ConfirmationDialog.vue";
 import { permanentPublicSiteUrl } from "../utils/publicSiteUrl";
+import {
+  loadDomainRegistration,
+  registeredByME3,
+  type DomainRegistrationOverview,
+} from "../utils/domainRegistration";
 
 const props = defineProps<{
   siteId?: string;
@@ -54,12 +59,53 @@ onMounted(async () => {
 
 async function loadDomainStatus(emitChange = false) {
   domainStatus.value = await sites.getDomainStatus(props.username);
+  await loadRegistration();
   if (emitChange) emit("domainStatusChanged");
   applyInitialDomain();
   if (props.embedded && !isConnected.value) {
     showDomainInput.value = true;
   }
 }
+
+/** Whether ME3 registered the connected domain (ME3 hosting); self-hosted installs don't answer. */
+const registration = ref<DomainRegistrationOverview | null>(null);
+let registrationLoadedFor = "";
+async function loadRegistration() {
+  const domain = domainStatus.value?.connected ? domainStatus.value.domain : "";
+  if (!domain || domainStatus.value?.status === "active" || registrationLoadedFor === domain) return;
+  registrationLoadedFor = domain;
+  registration.value = await loadDomainRegistration(props.username);
+}
+const settingUp = computed(
+  () =>
+    domainStatus.value?.status === "pending" &&
+    registeredByME3(domainStatus.value?.domain, registration.value),
+);
+
+// ME3 is finishing the connection: check quietly while the owner watches; Cloud keeps going if they leave.
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let pollTries = 0;
+function pollUntilLive() {
+  clearTimeout(pollTimer);
+  if (!settingUp.value || pollTries >= 40) return;
+  pollTimer = setTimeout(async () => {
+    pollTries += 1;
+    await sites.refreshDomainStatus(props.username);
+    const latest = await sites.getDomainStatus(props.username);
+    if (latest) domainStatus.value = latest;
+    if (latest?.status === "active") emit("domainStatusChanged");
+    pollUntilLive();
+  }, 8000);
+}
+watch(settingUp, (value) => {
+  if (value) {
+    pollTries = 0;
+    pollUntilLive();
+  } else {
+    clearTimeout(pollTimer);
+  }
+});
+onBeforeUnmount(() => clearTimeout(pollTimer));
 
 function applyInitialDomain() {
   const suggestion = normalizeDomainInput(props.initialDomain || "");
@@ -254,7 +300,9 @@ watch(
                 domainStatus?.status === "active"
                   ? "Active"
                   : domainStatus?.status === "pending"
-                    ? "Pending"
+                    ? settingUp
+                      ? "Setting up"
+                      : "Pending"
                     : "Failed"
               }}
             </span>
@@ -270,8 +318,17 @@ watch(
           </a>
         </div>
 
+        <!-- ME3 registered it: nothing for the owner to add anywhere, just progress. -->
+        <div v-if="settingUp" class="setting-up" role="status" data-test="setting-up">
+          <span class="setting-up__spinner" aria-hidden="true" />
+          <p>
+            ME3 is getting {{ domainStatus?.domain?.replace(/^www\./, "") }} ready for your site.
+            This usually takes a few minutes, and you can close this.
+          </p>
+        </div>
+
         <!-- DNS Instructions for pending status -->
-        <div v-if="domainStatus?.status === 'pending'" class="dns-instructions">
+        <div v-else-if="domainStatus?.status === 'pending'" class="dns-instructions">
           <h4>{{ managed ? "Connect your www address" : "Complete domain setup" }}</h4>
           <p class="dns-hint">
             {{
@@ -499,6 +556,43 @@ watch(
 </template>
 
 <style scoped>
+.setting-up {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.setting-up p {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: 15px;
+  line-height: 1.45;
+}
+
+.setting-up__spinner {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: setting-up-spin 0.8s linear infinite;
+}
+
+@keyframes setting-up-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setting-up__spinner {
+    animation-duration: 2.4s;
+  }
+}
+
 .custom-domain-section {
   margin-bottom: 24px;
 }
