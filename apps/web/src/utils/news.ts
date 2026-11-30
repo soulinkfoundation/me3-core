@@ -25,6 +25,8 @@ export type NewsStory = {
   sharedBy?: { count: number; handles: string[] };
   /** Which of the owner's feelings it serves. */
   feeling?: NewsFeelingId;
+  /** What's on: when it starts and where (me3-6ptk.25). */
+  event?: { startsAt: string; venue?: string; price?: string };
 };
 export type NewsFeelingId = "hopeful" | "motivated" | "know" | "connected";
 /** The four feelings as the setup sheet names them. */
@@ -45,32 +47,21 @@ export type NewsBowl = {
   feelings: Partial<Record<NewsFeelingId, number>>;
   skimmed: { fearOutrage: number; sponsored: number; aiFiller: number; total: number } | null;
 };
-export type NewsBowlLine = { label: string; value: string; strong?: boolean; quiet?: boolean };
-/** The label's lines, top to bottom: the serving, the feelings, the sauce, and what was skimmed off. */
-export function newsBowlLines(bowl: NewsBowl, minutes: number): NewsBowlLine[] {
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  const serving = [plural(bowl.stories, "story", "stories"), bowl.episodes ? plural(bowl.episodes, "episode", "episodes") : "", bowl.videos ? plural(bowl.videos, "video", "videos") : ""].filter(Boolean).join(" · ");
-  const lines: NewsBowlLine[] = [{ label: serving, value: `about ${minutes} min`, strong: true }];
-  for (const id of Object.keys(NEWS_FEELING_TAGS) as NewsFeelingId[]) {
-    const count = bowl.feelings[id];
-    if (count) lines.push({ label: `${NEWS_FEELING_TAGS[id].emoji} ${NEWS_FEELING_TAGS[id].name}`, value: String(count) });
-  }
-  if (bowl.fromSauce) lines.push({ label: "🧂 Your sauce", value: String(bowl.fromSauce) });
-  if (bowl.fromVoices) lines.push({ label: "👋 From people you follow", value: String(bowl.fromVoices) });
-  if (bowl.skimmed) {
-    lines.push({ label: "Skimmed off: fear and outrage", value: String(bowl.skimmed.fearOutrage), quiet: true });
-    lines.push({ label: "Skimmed off: AI filler and ads", value: String(bowl.skimmed.aiFiller + bowl.skimmed.sponsored), quiet: true });
-  }
-  return lines;
-}
-export type NewsWeather = { emoji: string; temp: string; text: string };
+export type NewsWeather = {
+  emoji: string; temp: string; text: string;
+  /** Morning, afternoon and evening, sunset and a line for the day (me3-6ptk.25). Missing on older papers. */
+  periods?: Array<{ label: string; emoji: string; temp: string }>; sunset?: string; summary?: string;
+};
 export type NewsPages = {
   front: { lead: NewsStory; briefs: NewsStory[] };
   work: { topics: string[]; stories: NewsStory[] } | null;
   /** `listens`: the Listen strip, new episodes from people the owner follows. */
   media: { video: NewsStory | null; listen: NewsStory | null; more?: NewsStory[]; listens?: NewsStory[] } | null;
   topics: { stories: NewsStory[] } | null;
-  near: { city: string | null; weather: NewsWeather | null; local: NewsStory | null; good: NewsStory | null } | null;
+  /** `more`: up to two more local stories. `whatsOn`: up to three things on in town. */
+  near: { city: string | null; weather: NewsWeather | null; local: NewsStory | null; more?: NewsStory[]; whatsOn?: NewsStory[]; good: NewsStory | null } | null;
+  /** The pages in reading order, the end aside (me3-6ptk.25). Missing on older papers. */
+  order?: Array<Exclude<NewsPageKind, "end">>;
 };
 export type NewsRating = "fire" | "ok" | "sleepy";
 export type NewsPaper = {
@@ -106,12 +97,48 @@ export type NewsSettings = {
 export type NewsPaperAction = "read" | "hide" | "unhide" | "rate";
 
 export type NewsPageKind = "front" | "work" | "media" | "topics" | "near" | "end";
-export const NEWS_PAGE_TITLES: Record<NewsPageKind, string> = { front: "Front page", work: "Your work", media: "Watch & listen", topics: "Your topics", near: "Near you", end: "The end" };
+export const NEWS_PAGE_TITLES: Record<NewsPageKind, string> = { front: "The big stories", work: "Your work", media: "Watch & listen", topics: "Your topics", near: "Near you", end: "The end" };
 
-/** The pages this paper has, in reading order. A paper always ends with its last page. */
+/**
+ * The pages this paper has, in reading order. Core sends the order (me3-6ptk.25): the lead feeling
+ * picks page one. Older papers read front, work, media, topics, near. A paper always ends with its last page.
+ */
 export function newsPageKinds(paper: Pick<NewsPaper, "pages">): NewsPageKind[] {
   const { pages } = paper;
-  return ["front", ...(pages.work ? ["work" as const] : []), ...(pages.media ? ["media" as const] : []), ...(pages.topics ? ["topics" as const] : []), ...(pages.near ? ["near" as const] : []), "end"];
+  const has = (kind: Exclude<NewsPageKind, "end">) => kind === "front" || Boolean(pages[kind]);
+  const sent = (pages.order || []).filter((kind, index, all) => kind in NEWS_PAGE_TITLES && kind !== ("end" as NewsPageKind) && all.indexOf(kind) === index && has(kind));
+  const order = sent.length ? sent : (["front", "work", "media", "topics", "near"] as const).filter(has);
+  return [...order, "end"];
+}
+
+/** "Tonight", "Sat" or "Sun" above the time or the day of the month, for a date block on What's on. */
+export function newsEventWhen(startsAt: string, now = new Date(), timeZone?: string): { day: string; big: string } | null {
+  const start = new Date(startsAt);
+  if (Number.isNaN(start.getTime())) return null;
+  const key = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit" }).format(start);
+  if (key(start) === key(now)) return { day: Number(time.slice(0, 2)) >= 17 ? "Tonight" : "Today", big: time };
+  return { day: new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short" }).format(start), big: new Intl.DateTimeFormat("en-GB", { timeZone, day: "numeric" }).format(start) };
+}
+
+export type NewsBillLine = { label: string; value: string; quiet?: boolean };
+/**
+ * Today's bowl as the kitchen's bill (me3-6ptk.25), to match the order receipt from setup: what was
+ * served, then what was skimmed off. Counts only.
+ */
+export function newsBillLines(bowl: NewsBowl, minutes: number): NewsBillLine[] {
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const feelings = (Object.keys(NEWS_FEELING_TAGS) as NewsFeelingId[]).filter(id => bowl.feelings[id]).map(id => `${NEWS_FEELING_TAGS[id].emoji}${bowl.feelings[id]}`).join(" ");
+  const watch = [bowl.episodes ? plural(bowl.episodes, "episode", "episodes") : "", bowl.videos ? plural(bowl.videos, "video", "videos") : ""].filter(Boolean).join(" · ");
+  const lines: NewsBillLine[] = [{ label: plural(bowl.stories, "story", "stories"), value: feelings }];
+  lines.push({ label: watch || "Reading time", value: `~${minutes} min` });
+  if (bowl.fromSauce) lines.push({ label: "Your sauce", value: String(bowl.fromSauce) });
+  if (bowl.fromVoices) lines.push({ label: "People you follow", value: String(bowl.fromVoices) });
+  if (bowl.skimmed) {
+    lines.push({ label: "Skimmed: fear, outrage", value: `−${bowl.skimmed.fearOutrage}`, quiet: true });
+    lines.push({ label: "Skimmed: AI filler, ads", value: `−${bowl.skimmed.aiFiller + bowl.skimmed.sponsored}`, quiet: true });
+  }
+  return lines;
 }
 
 /** The paper's own day, from its date key, so it never shifts with the browser's timezone. */

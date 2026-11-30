@@ -315,7 +315,7 @@ async function cook() {
             <p class="setup__lead">They say you are what you eat. Same goes for the content you consume. Let’s get you feeling tip top, shall we?</p>
             <div class="base__tiles">
               <button v-for="feeling in NEWS_FEELINGS" :key="feeling.id" type="button" class="tile" :class="[`tile--${feeling.id}`, { 'is-on': base.includes(feeling.id) }]" :aria-pressed="base.includes(feeling.id)" :aria-label="`${feeling.name}, ${feeling.line}`" :data-testid="`news-feeling-${feeling.id}`" @click="base = toggleNewsFeeling(base, feeling.id)">
-                <span class="tile__emoji" aria-hidden="true">{{ feeling.emoji }}</span>
+                <img class="tile__art" :src="`/images/news/feeling-${feeling.id}.svg`" alt="" width="320" height="200">
                 <span class="tile__name">{{ feeling.name }}</span>
                 <span class="tile__line">{{ feeling.line }}</span>
                 <span v-if="base.includes(feeling.id)" class="tile__badge">{{ base[0] === feeling.id ? '1st' : '2nd' }}</span>
@@ -503,12 +503,13 @@ async function cook() {
 /* Base: the tiles grow into the space the sheet has, up to a point. */
 .base { display: flex; flex-direction: column; gap: 22px; }
 .base__tiles { flex: 1; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: minmax(168px, 1fr); gap: 12px; max-height: 500px; }
-.tile { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 16px; border: 0; border-radius: 22px; color: var(--k-ink); font: inherit; text-align: left; cursor: pointer; }
+.tile { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 0 0 16px; overflow: hidden; border: 0; border-radius: 22px; color: var(--k-ink); font: inherit; text-align: left; cursor: pointer; }
 .tile--hopeful { background: var(--k-t-hopeful); } .tile--motivated { background: var(--k-t-motivated); } .tile--know { background: var(--k-t-know); } .tile--connected { background: var(--k-t-connected); }
-.tile.is-on { box-shadow: inset 0 0 0 2.5px var(--k-ink); }
-.tile__emoji { margin-bottom: auto; padding-bottom: 12px; font-size: 46px; line-height: 1; }
-.tile__name { font-family: var(--k-display); font-size: 20px; font-weight: 800; }
-.tile__line { color: var(--k-ink-muted); font-size: 13px; line-height: 1.3; }
+.tile.is-on { outline: 2.5px solid var(--k-ink); outline-offset: -2.5px; }
+/* A drawn scene for each feeling (me3-6ptk.25), the name and line under it. */
+.tile__art { display: block; width: 100%; height: auto; margin-bottom: auto; padding-bottom: 8px; }
+.tile__name { margin: 0 16px; font-family: var(--k-display); font-size: 20px; font-weight: 800; }
+.tile__line { margin: 0 16px; color: var(--k-ink-muted); font-size: 13px; line-height: 1.3; }
 .tile__badge { position: absolute; top: 12px; right: 12px; display: grid; place-items: center; height: 26px; padding: 0 8px; border-radius: 13px; background: var(--k-ink); color: var(--k-walls); font-size: 12px; font-weight: 700; }
 
 /* Sauce: the chalkboard menu takes the rest of the sheet. */

@@ -4,7 +4,7 @@ import Button from "../Button.vue";
 import UiIcon from "../UiIcon.vue";
 import NewsPhoto from "./NewsPhoto.vue";
 import NewsStoryRow from "./NewsStoryRow.vue";
-import { NEWS_PAGE_TITLES, newsBowlLines, newsDate, newsEmbedUrl, newsFeelingTag, newsLength, newsPageKinds, newsSharedLine, type NewsPaper, type NewsRating, type NewsStory } from "../../utils/news";
+import { NEWS_PAGE_TITLES, newsBillLines, newsDate, newsEventWhen, newsEmbedUrl, newsFeelingTag, newsLength, newsPageKinds, newsSharedLine, type NewsPaper, type NewsRating, type NewsStory } from "../../utils/news";
 
 // The paper, opened (me3-6ptk.5): a handful of pages you flick through, with a page turn. Swipe,
 // tap the edges or the dots, or use the arrow keys; with a mouse there are arrows too. The page's
@@ -85,11 +85,16 @@ const listens = computed<Array<{ story: NewsStory; strip: boolean }>>(() => {
   const media = props.paper.pages.media;
   return [...(media?.listen ? [{ story: media.listen, strip: false }] : []), ...(media?.listens || []).map(story => ({ story, strip: true }))];
 });
-// The top bar names the page: "News" and the date on the front, the section and what is in it after.
-const title = computed(() => kind.value === "front" || kind.value === "end" ? "News" : kind.value === "near" ? props.paper.pages.near?.city || NEWS_PAGE_TITLES.near : NEWS_PAGE_TITLES[kind.value]);
+// The top bar names the page, and the first page, whichever it is, carries the date like a masthead.
+// The big stories are just "News" when they open the paper (me3-6ptk.25).
+const title = computed(() => {
+  if (kind.value === "end" || (kind.value === "front" && index.value === 0)) return "News";
+  return kind.value === "near" ? props.paper.pages.near?.city || NEWS_PAGE_TITLES.near : NEWS_PAGE_TITLES[kind.value];
+});
 const subtitle = computed(() => {
   const pages = props.paper.pages;
-  if (kind.value === "front") return `${newsDate(props.paper.dateKey, "long")} · Ready at ${props.paper.time}`;
+  if (index.value === 0) return `${newsDate(props.paper.dateKey, "long")} · Ready at ${props.paper.time}`;
+  if (kind.value === "front") return "";
   if (kind.value === "work") return pages.work?.topics.join(" · ") || "";
   if (kind.value === "topics") return pages.topics?.stories.map(story => story.tag).filter(Boolean).join(" · ") || "";
   if (kind.value === "near") return pages.near?.weather ? "Weather and what’s on near you" : "What’s on near you";
@@ -97,7 +102,11 @@ const subtitle = computed(() => {
 });
 // "How did it taste?" The answers are the paper's existing rating, so it still steers tomorrow's.
 const ratings: Array<{ id: NewsRating; emoji: string; label: string }> = [{ id: "fire", emoji: "😋", label: "Delicious" }, { id: "ok", emoji: "🙂", label: "Fine" }, { id: "sleepy", emoji: "😕", label: "Not for me" }];
-const bowl = computed(() => props.paper.bowl ? newsBowlLines(props.paper.bowl, props.paper.counts.minutes) : []);
+// Today's bowl as the kitchen's bill, to match the order receipt from setup (me3-6ptk.25).
+const bill = computed(() => props.paper.bowl ? newsBillLines(props.paper.bowl, props.paper.counts.minutes) : []);
+const billHead = computed(() => `Table for one · ${newsDate(props.paper.dateKey, "short")} · ${props.paper.time}`);
+const near = computed(() => props.paper.pages.near);
+const whatsOn = computed(() => (near.value?.whatsOn || []).map(story => ({ story, when: story.event ? newsEventWhen(story.event.startsAt) : null })));
 const endLine = computed(() => {
   const { stories, videos } = props.paper.counts;
   return `${stories} ${stories === 1 ? "story" : "stories"}${videos === 1 ? " and a video" : videos > 1 ? ` and ${videos} videos` : ""}. Tomorrow’s will be ready at ${props.nextTime}.`;
@@ -168,19 +177,44 @@ const endLine = computed(() => {
             </a>
           </template>
 
-          <template v-else-if="kind === 'near' && paper.pages.near">
-            <div v-if="paper.pages.near.weather" class="news-box news-weather"><span class="news-weather__big" aria-hidden="true">{{ paper.pages.near.weather.emoji }}</span><span class="news-weather__text"><span class="news-serif news-weather__temp">{{ paper.pages.near.weather.temp }}</span><span class="news-src">{{ paper.pages.near.weather.text }}</span></span></div>
-            <NewsStoryRow v-if="paper.pages.near.local" :story="paper.pages.near.local" />
-            <a v-if="paper.pages.near.good" class="news-box news-good" :href="paper.pages.near.good.url" target="_blank" rel="noopener noreferrer"><span class="news-src">One good thing</span><span class="news-serif news-good__ti">{{ paper.pages.near.good.headline }}</span><span class="news-src">{{ paper.pages.near.good.source }}</span></a>
+          <template v-else-if="kind === 'near' && near">
+            <!-- The day's weather, then the town's stories, what's on and one good thing (me3-6ptk.25). -->
+            <div v-if="near.weather" class="news-wx">
+              <span class="news-serif news-wx__temp">{{ near.weather.temp }}</span>
+              <span class="news-dek news-wx__say">{{ near.weather.summary || `${near.weather.emoji} ${near.weather.text}` }}</span>
+              <div v-if="near.weather.periods?.length" class="news-wx__slots">
+                <span v-for="period in near.weather.periods" :key="period.label">{{ period.label }}<i aria-hidden="true">{{ period.emoji }}</i><b>{{ period.temp }}</b></span>
+                <span v-if="near.weather.sunset">Sunset<i aria-hidden="true">🌇</i><b>{{ near.weather.sunset }}</b></span>
+              </div>
+            </div>
+            <template v-if="near.local">
+              <p class="news-kick">Today in {{ near.city || "your town" }}</p>
+              <NewsStoryRow :story="near.local" :picture="Boolean(near.local.image)" />
+              <NewsStoryRow v-for="story in near.more || []" :key="story.id" :story="story" small />
+            </template>
+            <template v-if="whatsOn.length">
+              <p class="news-kick">What’s on</p>
+              <a v-for="item in whatsOn" :key="item.story.id" class="news-ev" :href="item.story.url" target="_blank" rel="noopener noreferrer">
+                <span v-if="item.when" class="news-ev__when"><small>{{ item.when.day }}</small><b>{{ item.when.big }}</b></span>
+                <span class="news-ev__text"><span class="news-serif news-ev__ti">{{ item.story.headline }}</span><span v-if="item.story.event?.venue || item.story.event?.price" class="news-dek news-ev__where">{{ [item.story.event?.venue, item.story.event?.price].filter(Boolean).join(" · ") }}</span><span class="news-src">{{ item.story.source }}</span></span>
+              </a>
+            </template>
+            <a v-if="near.good" class="news-good" :href="near.good.url" target="_blank" rel="noopener noreferrer"><span class="news-src">One good thing</span><span class="news-serif news-good__ti">{{ near.good.headline }}</span><span class="news-src">{{ near.good.source }}</span></a>
           </template>
 
           <div v-else class="news-end">
             <span class="news-end__big" aria-hidden="true">🗞️</span>
             <span class="news-serif news-end__ti">That’s your news.</span>
             <span class="news-dek news-end__dek">{{ endLine }}</span>
-            <div v-if="bowl.length" class="news-bowl" role="group" aria-label="What’s in today’s bowl">
-              <h3 class="news-bowl__h">What’s in today’s bowl</h3>
-              <div v-for="line in bowl" :key="line.label" class="news-bowl__ln" :class="{ 'is-strong': line.strong, 'is-quiet': line.quiet }"><span>{{ line.label }}</span><b>{{ line.value }}</b></div>
+            <div v-if="bill.length" class="news-bill" role="group" aria-label="What’s in today’s bowl">
+              <h3 class="news-bill__h">ME3 Kitchen<small>{{ billHead }}</small></h3>
+              <hr>
+              <template v-for="(line, i) in bill" :key="line.label">
+                <hr v-if="line.quiet && !bill[i - 1]?.quiet">
+                <div class="news-bill__ln" :class="{ 'is-quiet': line.quiet }"><span>{{ line.label }}</span><span>{{ line.value }}</span></div>
+              </template>
+              <hr>
+              <p class="news-bill__thanks">Thank you, come again</p>
             </div>
             <span class="news-src news-end__ask">How did it taste?</span>
             <div class="news-rate">
@@ -284,8 +318,8 @@ button.news-listen { width: 100%; padding: 0; border: 0; background: none; font:
 .news-weather__big { font-size: 40px; line-height: 1; }
 .news-weather__text { display: flex; flex-direction: column; gap: 2px; }
 .news-weather__temp { font-size: 28px; font-weight: 800; }
-.news-good { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; color: var(--ui-text); text-decoration: none; }
-.news-good:hover { background: var(--ui-surface-muted); }
+.news-good { display: flex; flex-direction: column; align-items: center; gap: 4px; margin-top: 18px; padding: 14px 10px; text-align: center; box-shadow: inset 0 2px 0 var(--ui-text), inset 0 -2px 0 var(--ui-text); color: var(--ui-text); text-decoration: none; }
+.news-good:hover { background: transparent; }
 .news-good__ti { font-size: 18px; font-weight: 700; line-height: 1.3; }
 .news-end { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 30px; text-align: center; }
 .news-end__big { font-size: 48px; line-height: 1; }
@@ -296,14 +330,35 @@ button.news-listen { width: 100%; padding: 0; border: 0; background: none; font:
 .news-rate button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px; border: 0; border-radius: 14px; background: var(--ui-surface-muted); color: var(--ui-text); font: inherit; font-size: 13px; cursor: pointer; }
 .news-rate button span { font-size: 24px; line-height: 1.1; }
 .news-rate button.is-on { font-weight: 650; }
-/* The food label: a box like the one on a tin, counts only. */
-.news-bowl { align-self: stretch; display: flex; flex-direction: column; margin-top: 12px; padding: 10px 12px; border: 2px solid var(--ui-text); text-align: left; font-size: 13px; }
-.news-bowl__h { margin: 0 0 4px; padding-bottom: 2px; border-bottom: 6px solid var(--ui-text); font-size: 18px; font-weight: 800; }
-.news-bowl__ln { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; border-bottom: 1px solid var(--ui-border); }
-.news-bowl__ln:last-child { border-bottom: 0; }
-.news-bowl__ln.is-strong { border-bottom: 3px solid var(--ui-text); font-weight: 650; }
-.news-bowl__ln.is-quiet { color: var(--ui-text-muted); }
-.news-bowl__ln.is-quiet b { font-weight: 500; }
+/* Today's bowl as the kitchen's bill: a till receipt with a torn edge, like the order receipt in setup. */
+.news-bill { align-self: stretch; margin-top: 14px; padding: 14px 16px 20px; background: var(--ui-surface); color: var(--ui-text); box-shadow: var(--ui-shadow-sm, 0 2px 6px rgba(0, 0, 0, .12)); font-family: "Courier New", Courier, ui-monospace, monospace; font-size: 13px; line-height: 1.5; text-align: left;
+  -webkit-mask: radial-gradient(circle 5px at 50% 100%, #0000 97%, #000) 0 0 / 12px 100% repeat-x; mask: radial-gradient(circle 5px at 50% 100%, #0000 97%, #000) 0 0 / 12px 100% repeat-x; }
+.news-bill__h { margin: 0; text-align: center; font: inherit; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.news-bill__h small { display: block; font-weight: 400; text-transform: none; letter-spacing: 0; }
+.news-bill hr { margin: 6px 0; border: 0; border-top: 1.5px dashed currentColor; }
+.news-bill__ln { display: flex; justify-content: space-between; gap: 12px; }
+.news-bill__ln.is-quiet { color: var(--ui-text-muted); }
+.news-bill__thanks { margin: 0; text-align: center; }
+/* Near you: the day's weather, the town's stories and what's on. */
+.news-wx { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; align-items: center; padding: 4px 0 14px; box-shadow: inset 0 -1px 0 var(--ui-border); }
+.news-wx__temp { font-size: 44px; font-weight: 800; line-height: 1; }
+.news-wx__say { margin: 0; }
+.news-wx__slots { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; margin-top: 10px; text-align: center; }
+.news-wx__slots span { display: flex; flex-direction: column; gap: 3px; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--ui-text-muted); }
+.news-wx__slots span + span { box-shadow: inset 1px 0 0 var(--ui-border); }
+.news-wx__slots i { font-style: normal; font-size: 18px; }
+.news-wx__slots b { font-size: 15px; color: var(--ui-text); letter-spacing: 0; text-transform: none; }
+.news-kick { display: flex; align-items: center; gap: 10px; margin: 18px 0 2px; font-size: 11px; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--ui-text-muted); }
+.news-kick::after { content: ""; flex: 1; height: 1px; background: var(--ui-border-strong, var(--ui-border)); }
+.news-ev { display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: start; padding: 10px 0; box-shadow: inset 0 -1px 0 var(--ui-border); color: var(--ui-text); text-decoration: none; }
+.news-ev:hover { background: transparent; }
+.news-ev:hover .news-ev__ti { text-decoration: underline; text-underline-offset: 3px; }
+.news-ev__when { width: 54px; padding: 4px 0 5px; text-align: center; box-shadow: inset 0 0 0 1px var(--ui-border-strong, var(--ui-border)); border-radius: 4px; }
+.news-ev__when small { display: block; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--ui-text-muted); }
+.news-ev__when b { display: block; font-size: 17px; line-height: 1.15; }
+.news-ev__text { display: flex; flex-direction: column; gap: 2px; grid-column: auto / -1; }
+.news-ev__ti { font-size: 16px; font-weight: 700; line-height: 1.25; }
+.news-ev__where { margin: 0; font-size: 14px; }
 .news-strip__h { margin: 18px 0 0; font-weight: 650; }
 .news-listen-box--strip { margin-top: 8px; }
 .news-listen-box--strip .news-listen__ti { font-size: 14.5px; }
