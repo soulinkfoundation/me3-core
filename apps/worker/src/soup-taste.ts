@@ -156,14 +156,6 @@ export function readNewsPrefs(raw: unknown): NewsPrefs | null {
   };
 }
 
-function topicList(value: unknown, label: string): string[] {
-  if (value === undefined) return [];
-  if (!Array.isArray(value)) throw new JournalInputError(`${label} must be a list of topics`);
-  const topics = [...new Set(value.map(cleanSoupTopic).filter((topic): topic is string => !!topic))];
-  if (topics.length > MAX_TOPICS_PER_LANE) throw new JournalInputError(`${label} takes up to ${MAX_TOPICS_PER_LANE} topics`);
-  return topics;
-}
-
 function readWorkTopics(value: unknown): SoupWorkTopic[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
@@ -240,51 +232,6 @@ export async function getSoupTaste(env: Env, userId: string): Promise<SoupTasteS
   const taste = parseSoupTaste(row ? parseJsonRecord(row.taste_json) : {});
   taste.workTopics = fadeWorkTopics(taste.workTopics, new Set(projects.map(project => project.id)));
   return { taste, setUp: Boolean(row?.set_up_at), setUpAt: row?.set_up_at ?? null, projects };
-}
-
-export type SoupTastePatch = {
-  workTopics?: unknown; interests?: unknown; lessOf?: unknown; soups?: unknown; servings?: unknown; headsUp?: unknown; setUp?: unknown;
-};
-
-const PATCH_KEYS = new Set(["workTopics", "interests", "lessOf", "soups", "servings", "headsUp", "setUp"]);
-
-/**
- * Replace the lists that are given and leave the rest. Work topics the owner drops are muted so a
- * project does not bring them back. `setUp: true` records the owner's confirmation, after which
- * servings run and the Soup card may appear on Home.
- */
-export async function updateSoupTaste(env: Env, userId: string, input: unknown, now = new Date()): Promise<SoupTasteState> {
-  if (!isRecord(input) || Object.keys(input).some(key => !PATCH_KEYS.has(key))) throw new JournalInputError("Taste changes must be workTopics, interests, lessOf, soups, servings, headsUp or setUp");
-  const current = await getSoupTaste(env, userId);
-  const next: SoupTaste = { ...current.taste };
-  if (input.workTopics !== undefined) {
-    if (!Array.isArray(input.workTopics)) throw new JournalInputError("workTopics must be a list");
-    const projectIds = new Set(current.projects.map(project => project.id));
-    const replaced = readWorkTopics(input.workTopics).map(topic => ({ ...topic, projectId: topic.projectId && projectIds.has(topic.projectId) ? topic.projectId : null }));
-    const kept = new Set(replaced.map(topic => topic.topic));
-    const dropped = current.taste.workTopics.filter(topic => !kept.has(topic.topic) && topic.source !== "owner").map(topic => topic.topic);
-    next.workTopics = replaced;
-    next.mutedWorkTopics = [...new Set([...current.taste.mutedWorkTopics.filter(topic => !kept.has(topic)), ...dropped])].slice(0, 40);
-  }
-  if (input.interests !== undefined) next.interests = topicList(input.interests, "interests");
-  if (input.lessOf !== undefined) next.lessOf = topicList(input.lessOf, "lessOf");
-  if (input.soups !== undefined) {
-    if (!Array.isArray(input.soups)) throw new JournalInputError("soups must be a list of handles");
-    next.soups = [...new Set(input.soups.map(handle => String(handle).replace(/^@/, "").toLowerCase().trim()).filter(handle => /^[a-z0-9][a-z0-9/_-]{0,80}$/.test(handle)))].slice(0, 20);
-  }
-  if (input.servings !== undefined) next.servings = readServingSpecs(input.servings);
-  if (input.headsUp !== undefined) {
-    if (typeof input.headsUp !== "boolean") throw new JournalInputError("headsUp must be true or false");
-    next.headsUp = input.headsUp;
-  }
-  if (input.setUp !== undefined && input.setUp !== true) throw new JournalInputError("setUp can only be set to true");
-  const setUpAt = current.setUpAt ?? (input.setUp === true ? now.toISOString() : null);
-  await env.DB.prepare(`INSERT INTO soup_taste(user_id, taste_json, set_up_at, updated_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(user_id) DO UPDATE SET taste_json = excluded.taste_json, set_up_at = coalesce(soup_taste.set_up_at, excluded.set_up_at), updated_at = excluded.updated_at`)
-    .bind(userId, JSON.stringify(next), setUpAt, now.toISOString()).run();
-  // Once taste is confirmed the card belongs on Home, where it shows only while a serving is open.
-  if (setUpAt && !current.setUpAt) await earnSoupHomeCard(env, userId);
-  return getSoupTaste(env, userId);
 }
 
 export async function earnSoupHomeCard(env: Env, userId: string) {

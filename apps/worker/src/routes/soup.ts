@@ -4,15 +4,13 @@ import { JournalInputError } from "../journal";
 import { actOnNewsPaper, buildNewsNow, getNewsPaper, getNewsToday } from "../news-paper";
 import { getNewsSettings, updateNewsSettings } from "../news-settings";
 import { isCorePluginEnabled } from "../plugins";
-import { actOnSoupServing, getSoupServing, listOpenSoupServings, serveSoupNow } from "../soup-servings";
-import { SOUP_PLUGIN_ID, getSoupTaste, updateSoupTaste } from "../soup-taste";
+import { actOnSoupServing, getSoupServing } from "../soup-servings";
+import { SOUP_PLUGIN_ID } from "../soup-taste";
 import type { AppContext, AppHono, OwnerRouteDeps } from "../http/types";
 
 // News (me3-6ptk), on the Soup code from me3-ydf4. Topics and papers stay in ME3; these routes only
 // ever talk to the owner's own install.
-//   /api/news/*  the web app: settings, today's paper, and the pick ME3 finds when asked in chat.
-//   /api/soup/*  the Soup card in iOS and Android apps already released; kept answering until
-//                they move to News (me3-6ptk.6).
+//   /api/news/*  web, iOS and Android: settings, today's paper, and the pick ME3 finds when asked in chat.
 export function registerSoupRoutes(app: AppHono, deps: OwnerRouteDeps) {
   const owner = async (c: AppContext) => (await deps.requireOwner(c))!;
   const body = (c: AppContext) => c.req.json().catch(() => null);
@@ -20,21 +18,19 @@ export function registerSoupRoutes(app: AppHono, deps: OwnerRouteDeps) {
     try { return c.json(await work()); }
     catch (error) { if (error instanceof JournalInputError) return c.json({ error: error.message }, error.status); throw error; }
   };
-  for (const base of ["/api/news", "/api/soup"]) {
-    app.use(`${base}/*`, async (c, next) => {
-      const ownerId = await deps.requireOwner(c); if (!ownerId) return deps.unauthorized(c);
-      if (!await isCorePluginEnabled(c.env, SOUP_PLUGIN_ID)) return c.json({ error: "News is disabled" }, 403);
-      c.header("Cache-Control", "private, no-store");
-      await next();
-    });
-    // A pick asked for in chat (core_news_serve) is drawn from its stored serving.
-    app.get(`${base}/servings/:id`, c => run(c, async () => {
-      const serving = await getSoupServing(c.env, await owner(c), c.req.param("id"));
-      if (!serving) throw new JournalInputError("Not found", 404);
-      return { serving };
-    }));
-    app.post(`${base}/servings/:id/act`, c => run(c, async () => ({ serving: await actOnSoupServing(c.env, await owner(c), c.req.param("id"), await body(c)) })));
-  }
+  app.use("/api/news/*", async (c, next) => {
+    const ownerId = await deps.requireOwner(c); if (!ownerId) return deps.unauthorized(c);
+    if (!await isCorePluginEnabled(c.env, SOUP_PLUGIN_ID)) return c.json({ error: "News is disabled" }, 403);
+    c.header("Cache-Control", "private, no-store");
+    await next();
+  });
+  // A pick asked for in chat (core_news_serve) is drawn from its stored serving.
+  app.get("/api/news/servings/:id", c => run(c, async () => {
+    const serving = await getSoupServing(c.env, await owner(c), c.req.param("id"));
+    if (!serving) throw new JournalInputError("Not found", 404);
+    return { serving };
+  }));
+  app.post("/api/news/servings/:id/act", c => run(c, async () => ({ serving: await actOnSoupServing(c.env, await owner(c), c.req.param("id"), await body(c)) })));
 
   // Public: Cloud sends the in-app sign-in sheet here, which has no ME3 session. It only forwards
   // checked tokens to the app; collecting the channels needs the owner.
@@ -73,20 +69,4 @@ export function registerSoupRoutes(app: AppHono, deps: OwnerRouteDeps) {
     return { paper };
   }));
   app.post("/api/news/papers/:id/act", c => run(c, async () => ({ paper: await actOnNewsPaper(c.env, await owner(c), c.req.param("id"), await body(c)) })));
-
-  // ── Released native Soup cards ──
-  app.get("/api/soup/today", c => run(c, async () => {
-    const ownerId = await owner(c);
-    const [taste, servings] = await Promise.all([getSoupTaste(c.env, ownerId), listOpenSoupServings(c.env, ownerId)]);
-    return { setUp: taste.setUp, servings: taste.setUp ? servings : [], servingSpecs: taste.taste.servings };
-  }));
-  app.get("/api/soup/taste", c => run(c, async () => getSoupTaste(c.env, await owner(c))));
-  app.patch("/api/soup/taste", c => run(c, async () => updateSoupTaste(c.env, await owner(c), await body(c))));
-  app.post("/api/soup/serve", c => run(c, async () => {
-    const input = await body(c);
-    const servingId = typeof input?.servingId === "string" && input.servingId ? input.servingId : "morning";
-    const serving = await serveSoupNow(c.env, await owner(c), servingId);
-    if (!serving) throw new JournalInputError("Nothing new turned up just now. Try again in a while.", 404);
-    return { serving };
-  }));
 }

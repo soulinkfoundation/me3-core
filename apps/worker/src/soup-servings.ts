@@ -428,24 +428,6 @@ export function dueServings(taste: SoupTaste, local: { minutes: number; weekday:
   });
 }
 
-/** Composes one of the owner's servings right now, for the dev trigger and the chat tool. */
-export async function serveSoupNow(env: Env, ownerId: string, servingId: string, now = new Date()): Promise<SoupServing | null> {
-  const owner = await getOwnerProfile(env, ownerId);
-  if (!owner) throw new JournalInputError("Owner not found", 404);
-  const { taste, setUp } = await getSoupTaste(env, ownerId);
-  if (!setUp) throw new JournalInputError("Set up your news with ME3 first");
-  const serving = taste.servings.find(item => item.id === servingId) ?? (servingId === "morning" ? taste.servings.find(item => item.kind === "headlines") : undefined);
-  if (!serving) throw new JournalInputError("No such serving", 404);
-  const timezone = normalizeTimeZone(owner.timezone) || "UTC";
-  const local = localParts(timezone, now);
-  // Serving now replaces today's row for that serving, so a test run never blocks the real one.
-  await env.DB.prepare("DELETE FROM soup_servings WHERE user_id = ? AND date_key = ? AND serving_id = ?").bind(ownerId, local.dateKey, serving.id).run();
-  const spec = specForServing(serving, local.dateKey, timezone);
-  const dueAt = now;
-  const expiresAt = new Date(Math.max(spec.expiresAt.getTime(), now.getTime() + 2 * 3_600_000));
-  return composeSoupServing(env, ownerId, { ...spec, dueAt, expiresAt }, now);
-}
-
 /** A bowl the owner asked for in chat: served there, and kept on Home until they have had it. */
 export async function serveSoupAsk(env: Env, ownerId: string, ask: SoupAsk & { title?: string; occasion?: string }, now = new Date()): Promise<SoupServing | null> {
   const owner = await getOwnerProfile(env, ownerId);
@@ -462,13 +444,6 @@ export async function serveSoupAsk(env: Env, ownerId: string, ask: SoupAsk & { t
 }
 
 // ── Reading and acting ──────────────────────────────────────
-
-/** Open servings for the Home card: due, not yet had, and the moment not passed. Older ones expire here. */
-export async function listOpenSoupServings(env: Env, ownerId: string, now = new Date()): Promise<SoupServing[]> {
-  await env.DB.prepare("UPDATE soup_servings SET status = 'expired', updated_at = ? WHERE user_id = ? AND status = 'open' AND expires_at <= ?").bind(now.toISOString(), ownerId, now.toISOString()).run();
-  const rows = await env.DB.prepare("SELECT * FROM soup_servings WHERE user_id = ? AND status = 'open' AND due_at <= ? ORDER BY due_at DESC LIMIT 5").bind(ownerId, now.toISOString()).all<ServingRow>();
-  return (rows.results || []).map(serialize);
-}
 
 export async function getSoupServing(env: Env, ownerId: string, id: string): Promise<SoupServing | null> {
   const row = await env.DB.prepare("SELECT * FROM soup_servings WHERE id = ? AND user_id = ?").bind(id, ownerId).first<ServingRow>();

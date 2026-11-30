@@ -1430,12 +1430,6 @@ const SOUP_PLUGIN: CorePluginManifestSummary = {
     { id: "soup.serve", label: "Fetch news from The Human Soup using topic words and a region only" },
   ],
   routes: [
-    { id: "soup.today.api", path: "/api/soup/today", methods: ["GET"], auth: "owner" },
-    { id: "soup.taste.api", path: "/api/soup/taste", methods: ["GET", "PATCH"], auth: "owner" },
-    { id: "soup.serving.api", path: "/api/soup/servings/:id", methods: ["GET"], auth: "owner" },
-    { id: "soup.serving.act.api", path: "/api/soup/servings/:id/act", methods: ["POST"], auth: "owner" },
-    { id: "soup.serve.api", path: "/api/soup/serve", methods: ["POST"], auth: "owner" },
-    // The same handlers under the name owners see; /api/soup/* stays for released iOS and Android apps.
     { id: "news.today.api", path: "/api/news/today", methods: ["GET"], auth: "owner" },
     { id: "news.settings.api", path: "/api/news/settings", methods: ["GET", "PATCH"], auth: "owner" },
     { id: "news.serving.api", path: "/api/news/servings/:id", methods: ["GET"], auth: "owner" },
