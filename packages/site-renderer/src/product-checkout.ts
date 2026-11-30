@@ -126,7 +126,7 @@ export function renderProductCheckout(product: ProductPurchase): string {
       ${digital ? '<p class="product-help">Your download link is sent to this address.</p>' : ""}
       ${address}
       ${choose ? '<fieldset class="pay-choice" data-pay-choice><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>Pay directly</strong><small>By PayPal, bank transfer or similar. Your order is confirmed once your payment arrives.</small></span></label></fieldset>' : ""}
-      ${manual ? '<p class="product-help">Payment is not taken now. We’ll email you the payment details.</p>' : ""}
+      ${manual ? '<p class="product-help">Next you’ll see how to pay. We’ll email you the details too.</p>' : ""}
       ${total}
       <button class="product-buy" type="submit">${manual ? "Request payment details" : digital ? "Buy and download" : "Continue to checkout"}</button>
       </div>

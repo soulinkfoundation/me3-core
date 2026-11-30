@@ -1761,7 +1761,7 @@ function generateEventBookingWidget(input: {
         <input name="guestEmail" type="email" autocomplete="email" inputmode="email" required pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+" title="Enter a valid email address." placeholder="Your email" aria-label="Your email">
         <textarea name="notes" rows="3" placeholder="Notes (optional)" aria-label="Notes"></textarea>
         <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>Pay directly</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
-        <p class="booking-payment-later" data-event-payment-later hidden>Payment is not taken now. You’ll receive payment details by email after booking.</p>
+        <p class="booking-payment-later" data-event-payment-later hidden>Next you’ll see how to pay. Your spot is held while you pay.</p>
         <button type="submit" class="booking-submit">${input.bookingType === "class" ? "Book class" : "Reserve a place"}</button>
       </form>
     </div>
@@ -1882,7 +1882,7 @@ function generatePaidBookingWidget(input: {
         <input name="guestEmail" type="email" autocomplete="email" inputmode="email" required pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+" title="Enter a valid email address." placeholder="Your email" aria-label="Your email">
         <textarea name="notes" rows="3" placeholder="Notes (optional)" aria-label="Notes"></textarea>
         <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>Pay directly</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
-        <p class="booking-payment-later" data-booking-payment-later hidden>Payment is not taken now. You’ll receive payment details by email after booking.</p>
+        <p class="booking-payment-later" data-booking-payment-later hidden>Next you’ll see how to pay. Your spot is held while you pay.</p>
         <div class="booking-actions">
           <button type="button" class="booking-back" data-booking-back>Back</button>
           <button type="submit" class="booking-submit">Confirm Booking</button>
@@ -1949,7 +1949,8 @@ function paidBookingWidgetScript(): string {
     var selected=offer();var pricing=selected&&selected.pricing;
     var direct=!!(pricing&&pricing.allowPayDirectly&&form.elements.payChoice&&form.elements.payChoice.value==='direct');
     var amount=amountInput?Number(amountInput.value):pricing&&pricing.suggestedAmount;
-    submitLabel=pricing&&pricing.enabled&&pricing.paymentMethod!=='manual'&&!direct&&amount>0?'Continue to payment · '+formatAmount(amount,pricing.currency):'Confirm Booking';
+    var payDirect=!!(pricing&&pricing.enabled&&(pricing.paymentMethod==='manual'||direct)&&amount>0);
+    submitLabel=pricing&&pricing.enabled&&!payDirect&&amount>0?'Continue to payment · '+formatAmount(amount,pricing.currency):payDirect?'Hold my spot':'Confirm Booking';
     if(!submitButton.disabled)submitButton.textContent=submitLabel;
   }
   Array.prototype.forEach.call(form.querySelectorAll('input[name="payChoice"]'),function(input){input.addEventListener('change',updateSubmitLabel);});
@@ -2579,7 +2580,9 @@ function formatPricing(pricing?: BookingPricingConfig): string {
   const amount = typeof pricing.suggestedAmount === "number" ? pricing.suggestedAmount : 0;
   if (amount <= 0 && pricing.allowFree) return "Free";
   const prefix = pricing.allowFlexiblePricing === false ? "" : "From ";
-  return `${prefix}${currencySymbol(pricing.currency || "USD")}${amount}`;
+  // Whole amounts stay short ("€60"); anything with cents shows both digits ("€60.50").
+  const shown = Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
+  return `${prefix}${currencySymbol(pricing.currency || "USD")}${shown}`;
 }
 
 function currencySymbol(currency: string): string {

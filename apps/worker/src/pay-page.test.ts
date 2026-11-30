@@ -436,6 +436,7 @@ describe("an offer that lets the buyer choose how to pay", () => {
     const body = (await response.json()) as Record<string, any>;
     expect(response.status, JSON.stringify(body)).toBe(200);
     expect(database.raw.prepare("SELECT payment_status, quantity, suggested_amount FROM bookings").get()).toEqual({ payment_status: "pending", quantity: 2, suggested_amount: 6000 });
+    expect(body.booking).toMatchObject({ paymentStatus: "pending", amountDue: 6000 });
     expect((await details(body.payUrl)).payment).toMatchObject({ kind: "event", amountCents: 6000 });
   });
 

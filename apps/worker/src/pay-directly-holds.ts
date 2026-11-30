@@ -249,7 +249,9 @@ export async function remindWaitingBuyer(env: Env, ownerId: string, reference: s
   const hold = await findHold(env, ownerId, reference, now);
   const sent = await sendBuyerReminder(env, ownerId, hold, await ownerContext(env, ownerId), sqliteTime(now));
   if (sent.status === "failed" || sent.status === "skipped") {
-    throw new DirectPaymentError(sent.error || "The reminder could not be sent.", 409);
+    // The provider's own wording ("SMTP is not ready to send yet") means nothing to an owner.
+    console.error("Pay directly reminder was not sent:", sent.error || sent.status);
+    throw new DirectPaymentError("The reminder could not be sent. Check your email is set up in Settings, then try again.", 409);
   }
   await claim(env, reference, "reminded_at", now, true);
   return { ok: true as const, remindedAt: now.toISOString() };

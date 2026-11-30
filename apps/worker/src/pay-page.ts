@@ -257,7 +257,7 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var
 `;
 
 const PAGE_SCRIPT = `
-document.querySelectorAll('time[data-local]').forEach(function(el){var d=new Date(el.getAttribute('datetime'));if(!isNaN(d.getTime()))el.textContent=d.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});});
+document.querySelectorAll('time[data-local]').forEach(function(el){var d=new Date(el.getAttribute('datetime'));if(!isNaN(d.getTime()))el.textContent=d.toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'short'});});
 document.querySelectorAll('[data-copy]').forEach(function(button){button.addEventListener('click',function(){var value=button.getAttribute('data-copy');var done=function(){button.textContent='Copied';setTimeout(function(){button.textContent='Copy';},1500);};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(value).then(done,function(){});}else{var area=document.createElement('textarea');area.value=value;document.body.appendChild(area);area.select();try{document.execCommand('copy');done();}catch(e){}area.remove();}});});
 `;
 
