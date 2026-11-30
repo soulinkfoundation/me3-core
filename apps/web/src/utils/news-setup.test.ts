@@ -100,6 +100,10 @@ describe("the receipt", () => {
       "📍 LOCAL|Galway", "🚨 BIG NEWS|when it happens", "😡 RAGE BAIT|0", "🤖 AI FILLER|0", "☕ SERVED|07:30 daily",
     ]);
   });
+  it("shows up to four dishes, then how many more", () => {
+    const lines = newsReceiptLines({ base: ["hopeful"], dishes: ["A", "B", "C", "D", "E", "F", "G"], follows: [], city: null, time: "07:00" });
+    expect(lines.filter(line => line.sub).map(line => line.key)).toEqual(["A", "B", "C", "D", "and 3 more"]);
+  });
   it("leaves voices off when none are followed", () => {
     const lines = newsReceiptLines({ base: ["hopeful"], dishes: ["AI"], follows: [], city: null, time: "07:00" });
     expect(lines.some(line => line.key.includes("VOICES"))).toBe(false);
@@ -108,27 +112,22 @@ describe("the receipt", () => {
 });
 
 describe("the cooking steps", () => {
-  const order = { base: ["hopeful" as const, "know" as const], dishes: ["AI", "Yoga", "Climate", "Books", "Film"], city: "Galway" };
-  it("says what each step does until the paper is in", () => {
-    const steps = newsCookSteps({ paper: null, ...order });
-    expect(steps.map(step => step.title)).toEqual(["Running your order to The Human Soup", "Gathering today’s stories", "Building the base", "Stirring in your sauce", "Skimming off fear and outrage", "Serving your paper"]);
-    expect(steps[1].detail).toBe("Trusted outlets first, specialists for your topics");
-    expect(steps[2].detail).toBe("Hopeful + In the know");
-    expect(steps[3].detail).toBe("AI, Yoga, Climate and 2 more");
-    expect(steps[5].detail).toBe("Laying out the pages");
+  it("says what each step does until the paper is in, one line each", () => {
+    const steps = newsCookSteps({ paper: null });
+    expect(steps).toEqual(["Running your order to The Human Soup", "Gathering today’s stories", "Building the base", "Stirring in your sauce", "Skimming off fear and outrage", "Serving your paper"].map(title => ({ title })));
   });
   it("uses the bowl's real numbers once the paper is cooked", () => {
-    const steps = newsCookSteps({ paper: paper({ bowl }), ...order });
-    expect(steps[1]).toEqual({ title: `Gathering from ${(1240).toLocaleString()} sources`, detail: "Starting with the 3 voices you follow" });
-    expect(steps[4]).toEqual({ title: "Skimming off 31 stories", detail: "Made to scare or enrage, or filler and ads" });
-    expect(steps[5]).toEqual({ title: "Serving 14 stories and 1 episode", detail: "On 5 pages, plus Galway weather" });
+    const steps = newsCookSteps({ paper: paper({ bowl }) });
+    expect(steps[1].title).toBe(`Gathering from ${(1240).toLocaleString()} sources`);
+    expect(steps[4].title).toBe("Skimming off 31 stories");
+    expect(steps[5].title).toBe("Serving 14 stories and 1 episode");
   });
   it("falls back to the counts for a paper without a bowl, or a bowl with nothing to report", () => {
-    const old = newsCookSteps({ paper: paper(), ...order, city: null });
-    expect(old[1]).toEqual({ title: "Gathering today’s stories", detail: "640 stories tasted" });
-    expect(old[5]).toEqual({ title: "Serving 16 stories", detail: "On 5 pages, plus local weather" });
-    const quiet = newsCookSteps({ paper: paper({ bowl: { ...bowl, sources: 1, voices: 0, episodes: 0, stories: 1, skimmed: null } }), ...order });
-    expect(quiet[1]).toEqual({ title: "Gathering from 1 source", detail: "640 stories tasted" });
+    const old = newsCookSteps({ paper: paper() });
+    expect(old[1].title).toBe("Gathering today’s stories");
+    expect(old[5].title).toBe("Serving 16 stories");
+    const quiet = newsCookSteps({ paper: paper({ bowl: { ...bowl, sources: 1, voices: 0, episodes: 0, stories: 1, skimmed: null } }) });
+    expect(quiet[1].title).toBe("Gathering from 1 source");
     expect(quiet[4].title).toBe("Skimming off fear and outrage");
     expect(quiet[5].title).toBe("Serving 1 story");
   });

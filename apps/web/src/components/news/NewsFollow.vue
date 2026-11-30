@@ -22,7 +22,7 @@ async function addYouTube(channels: Parameters<typeof props.state.addYouTube>[0]
 
 <template>
   <div class="news-follow">
-    <p class="news-follow__lead">Pick the voices you trust. ME3 reaches for them first when it cooks your paper.</p>
+    <p class="news-follow__lead">Pick the voices you trust.</p>
     <div class="news-follow__media" role="group" aria-label="Show">
       <button v-for="entry in media" :key="entry.label" type="button" class="news-follow__medium" :class="{ 'is-on': medium === entry.id }" :aria-pressed="medium === entry.id" @click="medium = entry.id">{{ entry.label }}</button>
     </div>

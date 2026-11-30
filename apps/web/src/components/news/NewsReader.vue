@@ -9,7 +9,8 @@ import { NEWS_PAGE_TITLES, newsBowlLines, newsDate, newsEmbedUrl, newsFeelingTag
 // The paper, opened (me3-6ptk.5): a handful of pages you flick through, with a page turn. Swipe,
 // tap the edges or the dots, or use the arrow keys; with a mouse there are arrows too. The page's
 // name sits in the top bar, so the page starts with its stories. A paper has an end, where you can
-// say how it was. Anywhere on a story opens it at its source; a video plays here only after a tap.
+// say how it was. Anywhere on a story opens it at its source; a video plays here only after a tap,
+// in a player over the whole screen so the rest of the page doesn't distract.
 const props = defineProps<{ paper: NewsPaper; nextTime: string }>();
 const emit = defineEmits<{ close: []; done: []; settings: []; rate: [rating: NewsRating]; ask: [prompt: string] }>();
 
@@ -18,12 +19,13 @@ const index = ref(0);
 const direction = ref<"next" | "prev" | "">("");
 const kind = computed(() => kinds.value[index.value]);
 const last = computed(() => kinds.value.length - 1);
-/** The video playing in place, by story id. One at a time; it stops when the page turns. */
+/** The video playing over the paper, by story id. One at a time; it stops when the page turns. */
 const playing = ref<string | null>(null);
 /** The episode playing in place, by story id: ME3's pick or one from the Listen strip. */
 const listening = ref<string | null>(null);
 const pageEl = ref<HTMLElement | null>(null);
 const closeEl = ref<HTMLButtonElement | null>(null);
+const playerCloseEl = ref<HTMLButtonElement | null>(null);
 function go(target: number) {
   if (target < 0 || target > last.value || target === index.value) return;
   direction.value = target > index.value ? "next" : "prev";
@@ -35,6 +37,8 @@ watch(() => props.paper.id, () => { index.value = 0; direction.value = ""; playi
 function keys(event: KeyboardEvent) {
   // The settings sheet opens over the paper and takes the keyboard while it is up.
   if (document.querySelector("dialog[open]")) return;
+  // The video player takes Escape to close it, and holds the page still while it is up.
+  if (playing.value) { if (event.key === "Escape") { event.preventDefault(); stopVideo(); } return; }
   if (event.key === "Escape") { event.preventDefault(); emit("close"); }
   else if (event.key === "ArrowRight" || event.key === "PageDown") { event.preventDefault(); go(index.value + 1); }
   else if (event.key === "ArrowLeft" || event.key === "PageUp") { event.preventDefault(); go(index.value - 1); }
@@ -44,7 +48,7 @@ let touch: { x: number; y: number } | null = null;
 function touchStart(event: TouchEvent) { const point = event.touches[0]; touch = point ? { x: point.clientX, y: point.clientY } : null; }
 function touchEnd(event: TouchEvent) {
   const point = event.changedTouches[0];
-  if (!touch || !point) return;
+  if (!touch || !point || playing.value) return;
   const dx = point.clientX - touch.x, dy = point.clientY - touch.y;
   touch = null;
   if (Math.abs(dx) > 56 && Math.abs(dx) > Math.abs(dy) * 1.6) go(index.value + (dx < 0 ? 1 : -1));
@@ -63,7 +67,18 @@ const videos = computed(() => {
   const media = props.paper.pages.media;
   return [media?.video, ...(media?.more || [])].filter((story): story is NonNullable<typeof story> => Boolean(story)).map(story => ({ story, embed: newsEmbedUrl(story), length: story.minutes ? `${story.minutes} min` : "" }));
 });
-function play(id: string) { listening.value = null; playing.value = id; }
+/** Where focus goes back to when the player closes: the poster that opened it. */
+let playedFrom: HTMLElement | null = null;
+function play(id: string) {
+  playedFrom = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  listening.value = null; playing.value = id;
+  void nextTick(() => playerCloseEl.value?.focus());
+}
+function stopVideo() {
+  playing.value = null;
+  void nextTick(() => { playedFrom?.focus(); playedFrom = null; });
+}
+const nowPlaying = computed(() => videos.value.find(item => item.story.id === playing.value && item.embed) ?? null);
 function listen(id: string) { playing.value = null; listening.value = id; }
 /** ME3's pick, then the Listen strip: new episodes from people the owner follows. */
 const listens = computed<Array<{ story: NewsStory; strip: boolean }>>(() => {
@@ -76,7 +91,6 @@ const subtitle = computed(() => {
   const pages = props.paper.pages;
   if (kind.value === "front") return `${newsDate(props.paper.dateKey, "long")} · Ready at ${props.paper.time}`;
   if (kind.value === "work") return pages.work?.topics.join(" · ") || "";
-  if (kind.value === "media") return "Picked for this week";
   if (kind.value === "topics") return pages.topics?.stories.map(story => story.tag).filter(Boolean).join(" · ") || "";
   if (kind.value === "near") return pages.near?.weather ? "Weather and what’s on near you" : "What’s on near you";
   return "";
@@ -120,8 +134,7 @@ const endLine = computed(() => {
 
           <template v-else-if="kind === 'media' && paper.pages.media">
             <div v-for="(item, n) in videos" :key="item.story.id" class="news-watch" :class="{ 'news-watch--more': n > 0 }">
-              <div v-if="playing === item.story.id && item.embed" class="news-video"><iframe :src="item.embed" :title="item.story.headline" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" /></div>
-              <component :is="item.embed ? 'button' : 'a'" v-else class="news-video__poster" v-bind="item.embed ? { type: 'button' } : { href: item.story.url, target: '_blank', rel: 'noopener noreferrer' }" :aria-label="`Play ${item.story.headline}`" @click="item.embed && play(item.story.id)">
+              <component :is="item.embed ? 'button' : 'a'" class="news-video__poster" v-bind="item.embed ? { type: 'button' } : { href: item.story.url, target: '_blank', rel: 'noopener noreferrer' }" :aria-label="`Play ${item.story.headline}`" @click="item.embed && play(item.story.id)">
                 <NewsPhoto :id="item.story.id" :src="item.story.image" :height="n === 0 ? 210 : 170" ratio="16 / 9"><span class="news-video__play"><UiIcon name="Play" :size="22" /></span><span v-if="item.length" class="news-video__len">{{ item.length }}</span></NewsPhoto>
               </component>
               <div class="news-video__text"><a class="news-video__ti" :class="{ 'news-video__ti--more': n > 0 }" :href="item.story.url" target="_blank" rel="noopener noreferrer">{{ item.story.headline }}</a><span class="news-src news-by">{{ item.story.source }}</span><span v-if="item.story.note" class="news-note">{{ item.story.note }}</span></div>
@@ -175,7 +188,7 @@ const endLine = computed(() => {
             </div>
             <Button color="neutral" shape="pill" class="news-end__done" @click="emit('done')">Done</Button>
             <span class="news-src">Ask ME3 “more about …” any time.</span>
-            <span class="news-src news-soupfoot">Cooked by ME3 from <b>The Human Soup</b>, made by real people.<a href="https://thehumansoup.ai" target="_blank" rel="noopener noreferrer">Pick your own sources at thehumansoup.ai ↗</a></span>
+            <span class="news-src news-soupfoot">Cooked by ME3 from <b>The Human Soup</b>, made by real people.</span>
           </div>
         </div>
         <button v-if="index > 0" type="button" class="news-edge news-edge--l" aria-label="Previous page" tabindex="-1" @click="go(index - 1)" />
@@ -185,6 +198,11 @@ const endLine = computed(() => {
           <div class="news-dots"><button v-for="(page, i) in kinds" :key="page" type="button" :class="{ 'is-on': i === index }" :aria-label="NEWS_PAGE_TITLES[page]" :aria-current="i === index ? 'page' : undefined" @click="go(i)" /></div>
           <button type="button" class="news-turn__btn" aria-label="Next page" :disabled="index === last" @click="go(index + 1)"><UiIcon name="ChevronRight" :size="20" /></button>
         </div>
+      </div>
+      <!-- A video plays over the whole screen, outside the page, so nothing else on it competes. -->
+      <div v-if="nowPlaying" class="news-player" role="dialog" aria-modal="true" :aria-label="nowPlaying.story.headline">
+        <button ref="playerCloseEl" type="button" class="news-player__close" aria-label="Close video" @click="stopVideo"><UiIcon name="X" :size="22" /></button>
+        <div class="news-player__frame"><iframe :src="nowPlaying.embed!" :title="nowPlaying.story.headline" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen referrerpolicy="strict-origin-when-cross-origin" /></div>
       </div>
     </div>
   </Teleport>
@@ -236,8 +254,12 @@ const endLine = computed(() => {
 .news-cols :deep(.news-st:nth-child(even)) { padding-left: 14px; box-shadow: inset 1px 0 0 var(--ui-border); }
 .news-cols :deep(.news-st:nth-child(n + 3)) { border-top: 1px solid var(--ui-border); }
 .news-box { padding: 12px 14px; border-radius: 14px; background: var(--ui-surface-muted); margin-top: 12px; }
-.news-video { position: relative; height: 0; padding-bottom: 56.25%; border-radius: 6px; overflow: hidden; background: #000; }
-.news-video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.news-player { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: calc(56px + env(safe-area-inset-top, 0px)) 0 calc(16px + env(safe-area-inset-bottom, 0px)); background: #000; }
+.news-player__frame { width: min(100vw, calc((100dvh - 72px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) * 16 / 9)); aspect-ratio: 16 / 9; }
+.news-player__frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+.news-player__close { position: absolute; top: calc(8px + env(safe-area-inset-top, 0px)); right: 12px; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, .14); color: #fff; cursor: pointer; }
+.news-player__close:hover { background: rgba(255, 255, 255, .24); }
+.news-player__close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .news-video__poster { display: block; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; text-decoration: none; }
 .news-video__poster:hover { background: none; }
 .news-video__play { position: relative; display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: 50%; background: rgba(0, 0, 0, .62); color: #fff; }
@@ -285,8 +307,7 @@ button.news-listen { width: 100%; padding: 0; border: 0; background: none; font:
 .news-strip__h { margin: 18px 0 0; font-weight: 650; }
 .news-listen-box--strip { margin-top: 8px; }
 .news-listen-box--strip .news-listen__ti { font-size: 14.5px; }
-.news-soupfoot { display: flex; flex-direction: column; gap: 4px; align-items: center; margin-top: 14px; }
-.news-soupfoot a { color: var(--ui-accent-strong, var(--ui-accent)); font-weight: 600; text-decoration: none; }
+.news-soupfoot { margin-top: 14px; }
 .news-rate button.is-on { box-shadow: inset 0 0 0 2px var(--ui-text); }
 .news-end__done { align-self: stretch; margin-top: 18px; }
 </style>

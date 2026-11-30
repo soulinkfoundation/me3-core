@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { NEWS_YOUTUBE_MESSAGE, cardFromResolved, readFollowCards, readFollowPicks, readYouTubeReturn, resolveYouTubeChannels, youtubeAddedNote, youtubeMessage } from "./news-follow";
+import { NEWS_YOUTUBE_MESSAGE, cardFromResolved, filterYouTubeChannels, readFollowCards, readFollowPicks, readYouTubeReturn, resolveYouTubeChannels, youtubeAddedNote, youtubeMessage } from "./news-follow";
 
 // Failure modes: a pop-up from another site or another sign-in handing in a channel list, a broken
 // face from a bad row, a channel Soup can't serve being followed, and a failed lookup losing the
@@ -66,5 +66,17 @@ describe("adding YouTube channels", () => {
     expect(result).toMatchObject({ failed: true });
     expect(result.cards).toHaveLength(10);
     expect(youtubeAddedNote(10, 0, true)).toBe("Added 10. The rest couldn’t be looked up just now.");
+  });
+});
+
+describe("searching the YouTube subscriptions", () => {
+  const channels = [{ id: "a", title: "Sadhguru", image: null }, { id: "b", title: "Beyoncé", image: null }, { id: "c", title: "Huberman Lab", image: null }];
+  it("ignores case and accents", () => {
+    expect(filterYouTubeChannels(channels, "SADHGURU").map(channel => channel.id)).toEqual(["a"]);
+    expect(filterYouTubeChannels(channels, " beyonce ").map(channel => channel.id)).toEqual(["b"]);
+    expect(filterYouTubeChannels(channels, "Beyoncé").map(channel => channel.id)).toEqual(["b"]);
+  });
+  it("shows them all when nothing is typed", () => {
+    expect(filterYouTubeChannels(channels, "  ")).toBe(channels);
   });
 });

@@ -59,14 +59,15 @@ const wait = (ms: number) => new Promise<void>(resolve => window.setTimeout(reso
 
 const title = computed(() => step.value === "cooking" && cooked.value ? "Your first paper is ready" : NEWS_SETUP_TITLES[step.value]);
 const stepIndex = computed(() => NEWS_SETUP_STEPS.indexOf(step.value));
-const showProgress = computed(() => stepIndex.value >= 1 && stepIndex.value <= 5);
+// The receipt has to fit a phone screen whole, so it goes without the step bars.
+const showProgress = computed(() => stepIndex.value >= 1 && stepIndex.value <= 4);
 const back = computed(() => settings.value ? newsSetupBack(step.value) : null);
 const cookingBusy = computed(() => step.value === "cooking" && !cooked.value && !cookFailed.value);
 const profileReady = computed(() => Boolean(townText.value.trim() && workText.value.trim()));
 const dishesOn = computed(() => [...work.value, ...goals.value, ...mine.value].filter(chip => chip.on).map(chip => chip.label));
 const follows = computed(() => follow.follows.value);
 const receipt = computed(() => newsReceiptLines({ base: base.value, dishes: dishesOn.value, follows: follows.value, city: settings.value?.city ?? null, time: time.value }));
-const cookSteps = computed(() => newsCookSteps({ paper: cooked.value, base: base.value, dishes: dishesOn.value, city: settings.value?.city ?? null }));
+const cookSteps = computed(() => newsCookSteps({ paper: cooked.value }));
 const courses = computed(() => [
   { lane: "work" as const, title: "For your work", fallback: "💼", chips: work.value },
   ...(goals.value.length ? [{ lane: "goals" as const, title: "For your goals", fallback: "🎯", chips: goals.value }] : []),
@@ -100,7 +101,8 @@ async function load() {
     settings.value = loaded;
     work.value = loaded.work; mine.value = loaded.mine;
     goals.value = newsGoalDishes(loaded.profile?.goals ?? [], [...loaded.work, ...loaded.mine]);
-    base.value = readNewsBase(loaded.base);
+    // A first setup starts with no feelings picked; changing an order brings back the ones saved.
+    base.value = loaded.setUp ? readNewsBase(loaded.base) : [];
     time.value = loaded.time; notify.value = loaded.notify;
     townText.value = loaded.city ?? ""; townChosen.value = Boolean(loaded.city);
     workText.value = loaded.profile?.work ?? ""; missionText.value = loaded.profile?.mission ?? "";
@@ -364,7 +366,7 @@ async function cook() {
             <ol class="cooking__steps">
               <li v-for="(item, index) in cookSteps" :key="index" :class="{ 'is-done': index < cookStep, 'is-now': index === cookStep }" :aria-current="index === cookStep ? 'step' : undefined">
                 <span class="cooking__dot" aria-hidden="true"><UiIcon v-if="index < cookStep" name="Check" :size="12" /></span>
-                <span class="cooking__text"><span>{{ item.title }}</span><small>{{ item.detail }}</small></span>
+                <span class="cooking__text">{{ item.title }}</span>
               </li>
             </ol>
             <p v-if="cooked" class="setup__sr" role="status">Your first paper is ready.</p>
@@ -378,7 +380,7 @@ async function cook() {
       <footer v-if="settings && step !== 'receipt'" class="setup__foot">
         <button v-if="step === 'intro'" type="button" class="kitchen-btn" data-testid="news-setup-start" @click="go('profile')">Start</button>
         <button v-else-if="step === 'profile'" type="button" class="kitchen-btn" :disabled="!profileReady || savingProfile" data-testid="news-setup-profile-next" @click="saveProfileThenBase">{{ savingProfile ? 'Saving…' : 'Next' }}</button>
-        <button v-else-if="step === 'base'" type="button" class="kitchen-btn" :disabled="!base.length" data-testid="news-setup-base-next" @click="go('sauce')">{{ base.length ? 'Ooohh, that’s more like it!' : 'Pick a feeling' }}</button>
+        <button v-else-if="step === 'base'" type="button" class="kitchen-btn" :disabled="base.length < 2" data-testid="news-setup-base-next" @click="go('sauce')">{{ base.length >= 2 ? 'Ooohh, that’s more like it!' : base.length ? 'Pick one more' : 'Pick two feelings' }}</button>
         <button v-else-if="step === 'sauce'" type="button" class="kitchen-btn" :disabled="!dishesOn.length" data-testid="news-setup-sauce-next" @click="go('follow')">{{ dishesOn.length ? 'Next' : 'Pick at least one dish' }}</button>
         <button v-else-if="step === 'follow'" type="button" class="kitchen-btn" data-testid="news-setup-follow-next" @click="go('receipt')">{{ follows.length ? 'Next' : 'Skip for now' }}</button>
         <button v-else type="button" class="kitchen-btn" :disabled="cookingBusy" data-testid="news-setup-read" @click="finish">{{ cooked ? 'Read my paper' : cookFailed ? 'Close' : 'Cooking…' }}</button>
@@ -561,10 +563,9 @@ async function cook() {
 .cooking__dot { flex: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--k-line-strong); }
 .cooking__steps li.is-now .cooking__dot { box-shadow: inset 0 0 0 2px var(--k-ink); }
 .cooking__steps li.is-done .cooking__dot { background: var(--k-ink); box-shadow: none; color: var(--k-walls); }
-.cooking__text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.cooking__steps li.is-done .cooking__text > span, .cooking__steps li.is-now .cooking__text > span { color: var(--k-ink); }
-.cooking__steps li.is-now .cooking__text > span { font-weight: 600; }
-.cooking__text small { font-size: 13px; }
+.cooking__text { min-width: 0; padding-top: 1px; }
+.cooking__steps li.is-done .cooking__text, .cooking__steps li.is-now .cooking__text { color: var(--k-ink); }
+.cooking__steps li.is-now .cooking__text { font-weight: 600; }
 
 @media (prefers-reduced-motion: reduce) {
   .cooking__chef { transition: none; }

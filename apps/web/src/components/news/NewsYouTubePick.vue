@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import AppDialog from "../AppDialog.vue";
 import Button from "../Button.vue";
 import UiIcon from "../UiIcon.vue";
-import { initials, type NewsYouTubeChannel } from "../../utils/news-follow";
+import { filterYouTubeChannels, initials, type NewsYouTubeChannel } from "../../utils/news-follow";
 
 // The owner's YouTube subscriptions, to pick from (me3-6ptk.11). The list lives only here while they
 // pick; nothing is saved until the picked channels are added as follows.
@@ -15,10 +15,10 @@ const full = ref(false);
 watch(() => props.channels, () => { picked.value = new Set(); search.value = ""; full.value = false; });
 // A followed channel's feed names its id, whichever form of feed Soup gave.
 const followed = (channel: NewsYouTubeChannel) => [...props.following].some(feed => feed.includes(channel.id));
-const shown = computed(() => {
-  const query = search.value.trim().toLowerCase();
-  return (props.channels || []).filter(channel => !query || channel.title.toLowerCase().includes(query));
-});
+const shown = computed(() => filterYouTubeChannels(props.channels || [], search.value));
+// A search starts the list from the top, so a match isn't left above a list still scrolled down.
+const list = ref<HTMLElement | null>(null);
+watch(search, () => { void nextTick(() => { if (list.value) list.value.scrollTop = 0; }); });
 function flip(channel: NewsYouTubeChannel) {
   if (followed(channel)) return;
   const next = new Set(picked.value);
@@ -44,7 +44,7 @@ function add() { emit("add", (props.channels || []).filter(channel => picked.val
         <input v-model="search" type="search" placeholder="Search your channels" aria-label="Search your channels" />
       </label>
       <p v-if="full" class="yt-pick__note" role="status">You can follow up to 30 voices. Untick some to add others.</p>
-      <ul class="yt-pick__list">
+      <ul ref="list" class="yt-pick__list">
         <li v-for="channel in shown" :key="channel.id">
           <button type="button" class="yt-pick__row" :aria-pressed="picked.has(channel.id) || followed(channel)" :disabled="followed(channel)" @click="flip(channel)">
             <img v-if="channel.image" :src="channel.image" alt="" loading="lazy" referrerpolicy="no-referrer" />

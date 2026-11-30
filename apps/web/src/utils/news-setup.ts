@@ -168,7 +168,7 @@ export function newsSetupOrderWithoutBase(order: NewsSetupOrder) {
 }
 
 export type NewsReceiptLine = { key: string; value: string; sub?: boolean; strong?: boolean; rule?: boolean };
-/** The receipt, top to bottom. A `rule` line is a dashed divider. */
+/** The receipt, top to bottom, short enough to fit a phone without scrolling. A `rule` line is a dashed divider. */
 export function newsReceiptLines(input: { base: NewsFeelingId[]; dishes: string[]; follows: Array<{ name: string }>; city: string | null; time: string }): NewsReceiptLine[] {
   const rule: NewsReceiptLine = { key: "", value: "", rule: true };
   const voices: NewsReceiptLine[] = input.follows.length ? [
@@ -182,7 +182,8 @@ export function newsReceiptLines(input: { base: NewsFeelingId[]; dishes: string[
     { key: "🍲 BASE", value: newsBaseNames(input.base) },
     rule,
     { key: "🥫 SAUCE", value: `×${input.dishes.length}` },
-    ...input.dishes.map(dish => ({ key: dish, value: "1", sub: true })),
+    ...input.dishes.slice(0, 4).map(dish => ({ key: dish, value: "1", sub: true })),
+    ...(input.dishes.length > 4 ? [{ key: `and ${input.dishes.length - 4} more`, value: "", sub: true }] : []),
     rule,
     ...voices,
     { key: "📍 LOCAL", value: input.city || "—" },
@@ -195,32 +196,20 @@ export function newsReceiptLines(input: { base: NewsFeelingId[]; dishes: string[
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-export type NewsCookStep = { title: string; detail: string };
+export type NewsCookStep = { title: string };
 /**
- * The six steps the cooking screen ticks through. The real numbers arrive with the paper (its bowl,
- * me3-6ptk.16); until then each step says what it does. A ME3 from before the bowl still sends counts.
+ * The six steps the cooking screen ticks through, one line each. The real numbers arrive with the
+ * paper (its bowl, me3-6ptk.16); until then each step says what it does. A ME3 from before the bowl still sends counts.
  */
-export function newsCookSteps(input: { paper: Pick<NewsPaper, "counts" | "bowl"> | null; base: NewsFeelingId[]; dishes: string[]; city: string | null }): NewsCookStep[] {
-  const { paper, dishes } = input;
+export function newsCookSteps(input: { paper: Pick<NewsPaper, "counts" | "bowl"> | null }): NewsCookStep[] {
+  const { paper } = input;
   const bowl = paper?.bowl;
-  const considered = paper?.counts.considered;
   const gathering = bowl && bowl.sources > 0 ? `Gathering from ${bowl.sources.toLocaleString()} ${bowl.sources === 1 ? "source" : "sources"}` : "Gathering today’s stories";
-  const gathered = bowl && bowl.voices > 0 ? `Starting with the ${plural(bowl.voices, "voice", "voices")} you follow`
-    : considered != null ? `${considered} stories tasted` : "Trusted outlets first, specialists for your topics";
-  const skimmed = bowl?.skimmed && bowl.skimmed.total > 0
-    ? { title: `Skimming off ${plural(bowl.skimmed.total, "story", "stories")}`, detail: "Made to scare or enrage, or filler and ads" }
-    : { title: "Skimming off fear and outrage", detail: "Stories made to scare or enrage stay in the pot" };
+  const skimmed = bowl?.skimmed && bowl.skimmed.total > 0 ? `Skimming off ${plural(bowl.skimmed.total, "story", "stories")}` : "Skimming off fear and outrage";
   const serving = !paper ? "Serving your paper"
     : !bowl ? `Serving ${plural(paper.counts.stories + paper.counts.videos, "story", "stories")}`
     : `Serving ${[plural(bowl.stories, "story", "stories"), bowl.episodes > 0 ? plural(bowl.episodes, "episode", "episodes") : ""].filter(Boolean).join(" and ")}`;
-  return [
-    { title: "Running your order to The Human Soup", detail: "A kitchen of news, podcasts and writing made by humans" },
-    { title: gathering, detail: gathered },
-    { title: "Building the base", detail: newsBaseNames(input.base) },
-    { title: "Stirring in your sauce", detail: dishes.slice(0, 3).join(", ") + (dishes.length > 3 ? ` and ${dishes.length - 3} more` : "") },
-    skimmed,
-    { title: serving, detail: paper ? `On ${paper.counts.pages} pages, plus ${input.city || "local"} weather` : "Laying out the pages" },
-  ];
+  return ["Running your order to The Human Soup", gathering, "Building the base", "Stirring in your sauce", skimmed, serving].map(title => ({ title }));
 }
 /** The LED counter's last number: what the kitchen really tasted, else a fair guess from the paper. */
 export function newsTastedTotal(paper: Pick<NewsPaper, "counts">, soFar: number): number {

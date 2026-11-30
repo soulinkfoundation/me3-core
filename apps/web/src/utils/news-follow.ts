@@ -49,6 +49,15 @@ export function cardFromResolved(found: NewsResolved, note: string, fallback?: {
   return { id: found.id, name, medium: medium(found.medium ?? "watch"), feed: found.feed, image: https(found.image) ?? fallback?.image ?? null, kind: "show", url: found.feed, note, following: true };
 }
 
+/** Folded for matching a search: lower case, accents dropped, so "sadhguru" finds "Sadhguru" and "beyonce" finds "Beyoncé". */
+export function foldForSearch(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+/** The YouTube channels whose title holds what was typed, ignoring case and accents. */
+export function filterYouTubeChannels(channels: NewsYouTubeChannel[], search: string): NewsYouTubeChannel[] {
+  const query = foldForSearch(search.trim());
+  return query ? channels.filter(channel => foldForSearch(channel.title).includes(query)) : channels;
+}
 export function initials(name: string): string {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join("").toUpperCase();
 }
