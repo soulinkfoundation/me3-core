@@ -6,7 +6,9 @@
 import type { AgentModel, AgentTool } from "../../../packages/agent/src/types";
 import { addDaysToDateString, normalizeTimeZone } from "./calendar";
 import { JournalInputError } from "./journal";
+import { publicTrade } from "@me3-core/site-renderer";
 import { moveSoupSetupsToNews } from "./news-migrate";
+import { ownerMeJson } from "./news-place";
 import { describeNewsSettings, newsIsSetUp, newsTopicLabel, settleOwnerTown } from "./news-settings";
 import { countryFromTimezone, fetchWeather, type NewsWeather } from "./news-weather";
 import { isCorePluginEnabled } from "./plugins";
@@ -624,13 +626,16 @@ export async function composeNewsPaper(env: Env, ownerId: string, options: Compo
     if (!prefs) return fail("News is not set up");
     const client = soupClientFor(env);
     const exclude = await shownStoryIds(env, ownerId, now);
+    // The site's trade first, as setup shows it; News's own copy for an owner without a site.
+    const meJson = await ownerMeJson(env, ownerId);
+    const occupation = (meJson && publicTrade(meJson)) || prefs.occupation;
     const owner = await getOwnerProfile(env, ownerId);
     const news = await gatherNews(env, client, taste, prefs, exclude, now, owner?.timezone ?? null);
     const candidates = toNewsCandidates(news, taste);
     if (!allCandidateIds(candidates).length) return fail("Soup had no stories");
     const [modelPicks, weather, good] = await Promise.all([
       loadWeek(env, ownerId, now).then(week => runWithFastModel(env, ownerId, "News picks", (model, ownerSnapshot, timeoutMs) =>
-        writeNewsPicks(model, { candidates, taste, ownerSnapshot, week, date: options.dateKey, city: prefs.city, lastRating: prefs.lastRating, base: prefs.base, bigStories: prefs.bigStories, occupation: prefs.occupation }, AbortSignal.timeout(timeoutMs)))),
+        writeNewsPicks(model, { candidates, taste, ownerSnapshot, week, date: options.dateKey, city: prefs.city, lastRating: prefs.lastRating, base: prefs.base, bigStories: prefs.bigStories, occupation }, AbortSignal.timeout(timeoutMs)))),
       prefs.lat !== null && prefs.lon !== null ? fetchWeather({ lat: prefs.lat, lon: prefs.lon }) : Promise.resolve(null),
       env.ME3_SOUP_NEWS_FIXTURE ? Promise.resolve(newsFixtureGood({ city: prefs.city })) : findGoodThing(client, exclude),
     ]);

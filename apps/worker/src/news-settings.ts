@@ -8,6 +8,7 @@ import { ownedMissionStatement } from "@me3-core/plugin-mission-control";
 import { publicTrade } from "@me3-core/site-renderer";
 import { ownerMeJson, townToTry } from "./news-place";
 import { cleanCityName, geocodeCity, type NewsPlace } from "./news-weather";
+import { setSiteTrade } from "./site-starter";
 import { cleanSoupTopic } from "./soup-client";
 import { DEFAULT_NEWS_BASE, MAX_TOPICS_PER_LANE, NEWS_DEFAULT_TIME, readNewsBase, type NewsFeeling, earnSoupHomeCard, getSoupTaste, snapNewsTime, type NewsPrefs, readNewsFollows, type NewsFollow, type SoupTaste, type SoupTasteState, type SoupWorkTopic } from "./soup-taste";
 import { isRecord } from "./workspace-input";
@@ -254,6 +255,8 @@ export async function updateNewsSettings(env: Env, userId: string, input: unknow
   await env.DB.prepare(`INSERT INTO soup_taste(user_id, taste_json, set_up_at, updated_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET taste_json = excluded.taste_json, set_up_at = coalesce(soup_taste.set_up_at, excluded.set_up_at), updated_at = excluded.updated_at`)
     .bind(userId, JSON.stringify(next), setUpAt, now.toISOString()).run();
+  // "What you do" lives on the owner's site as me.json's trade; News keeps its own copy for owners without one.
+  if (input.occupation !== undefined) await setSiteTrade(env, userId, next.news?.occupation ?? null).catch(error => console.error("News could not save what you do to the site:", error));
   // Confirming the setup, or adding News back after removing it, puts the card on Home.
   if (input.setUp === true || input.paused === false) await earnSoupHomeCard(env, userId);
   const state = await getSoupTaste(env, userId);
