@@ -887,7 +887,7 @@ function generateContentPageHtml(
     capabilities,
   );
   const endAction = profile.extensions?.["me3.app/site"] ? siteActionLink(profile, "site-end-action__button", basePath) : "";
-  const purchase = product ? { ...product, username: profile.handle || "", slug: product.slug || "", enabled: capabilities.productCheckoutEnabled } : null;
+  const purchase = product ? { ...product, username: profile.handle || "", payeeName: profile.name, slug: product.slug || "", enabled: capabilities.productCheckoutEnabled } : null;
   const gallery = product ? renderProductGallery(product, title, basePath) : "";
   // A product page sets its photo beside a buy panel; the description follows the purchase box.
   const main = purchase
@@ -1625,6 +1625,7 @@ function generateBookingTypeBody(
     }).join("");
     return generateEventBookingWidget({
       username: profile.handle || "owner",
+      payeeName: profile.name,
       bookingType: "class",
       modern: Boolean(profile.extensions?.["me3.app/site"]),
       offers: classes,
@@ -1646,6 +1647,7 @@ function generateBookingTypeBody(
     }).join("");
     return generateEventBookingWidget({
       username: profile.handle || "owner",
+      payeeName: profile.name,
       bookingType: "retreat",
       modern: Boolean(profile.extensions?.["me3.app/site"]),
       offers: retreats,
@@ -1679,6 +1681,7 @@ function generateBookingTypeBody(
 
   return generatePaidBookingWidget({
     username: profile.handle || "owner",
+    payeeName: profile.name,
     modern: Boolean(profile.extensions?.["me3.app/site"]),
     offers,
     availability: type.availability || book?.availability || {},
@@ -1701,6 +1704,7 @@ function renderBookingOfferDescription(value?: string): string {
 
 function generateEventBookingWidget(input: {
   username: string;
+  payeeName?: string;
   modern: boolean;
   bookingType: "class" | "retreat";
   offers: Array<BookingClass | BookingRetreat>;
@@ -1760,7 +1764,7 @@ function generateEventBookingWidget(input: {
         <input name="guestName" type="text" autocomplete="name" required placeholder="Your name" aria-label="Your name">
         <input name="guestEmail" type="email" autocomplete="email" inputmode="email" required pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+" title="Enter a valid email address." placeholder="Your email" aria-label="Your email">
         <textarea name="notes" rows="3" placeholder="Notes (optional)" aria-label="Notes"></textarea>
-        <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>Pay directly</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
+        <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>${escapeHtml(payDirectlyLabel(input.payeeName))}</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
         <p class="booking-payment-later" data-event-payment-later hidden>Next you’ll see how to pay. Your spot is held while you pay.</p>
         <button type="submit" class="booking-submit">${input.bookingType === "class" ? "Book class" : "Reserve a place"}</button>
       </form>
@@ -1821,8 +1825,15 @@ function eventBookingWidgetScript(): string {
 })();`;
 }
 
+/** "Pay Clara directly": the buyer-facing name for paying the owner themselves. */
+function payDirectlyLabel(name?: string): string {
+  const first = (name || "").trim().split(/\s+/)[0];
+  return first ? `Pay ${first} directly` : "Pay directly";
+}
+
 function generatePaidBookingWidget(input: {
   username: string;
+  payeeName?: string;
   modern: boolean;
   offers: BookingOffer[];
   availability: { timezone?: string; windows?: Record<string, string[]> };
@@ -1881,7 +1892,7 @@ function generatePaidBookingWidget(input: {
         <input name="guestName" type="text" autocomplete="name" required placeholder="Your name" aria-label="Your name">
         <input name="guestEmail" type="email" autocomplete="email" inputmode="email" required pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+" title="Enter a valid email address." placeholder="Your email" aria-label="Your email">
         <textarea name="notes" rows="3" placeholder="Notes (optional)" aria-label="Notes"></textarea>
-        <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>Pay directly</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
+        <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>${escapeHtml(payDirectlyLabel(input.payeeName))}</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
         <p class="booking-payment-later" data-booking-payment-later hidden>Next you’ll see how to pay. Your spot is held while you pay.</p>
         <div class="booking-actions">
           <button type="button" class="booking-back" data-booking-back>Back</button>

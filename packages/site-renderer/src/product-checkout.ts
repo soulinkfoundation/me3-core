@@ -7,6 +7,8 @@ type ProductPurchase = {
   options?: ProductOption[];
   delivery?: ProductDelivery;
   username: string;
+  /** The owner's name, for "Pay Clara directly". */
+  payeeName?: string;
   slug: string;
   price?: number;
   currency?: string;
@@ -65,6 +67,8 @@ export function renderProductDock(product: ProductPurchase): string {
 export function renderProductCheckout(product: ProductPurchase): string {
   const { options, firstOption, basePrice, stock, soldOut, unavailable } = purchaseState(product);
   const money = (amount: number) => displayMoney(amount, product.currency);
+  const payeeFirstName = (product.payeeName || "").trim().split(/\s+/)[0];
+  const payDirectlyLabel = payeeFirstName ? `Pay ${payeeFirstName} directly` : "Pay directly";
   const price = typeof basePrice === "number" && Number.isFinite(basePrice)
     ? `<p class="product-price" data-product-price>${escape(money(basePrice))}</p>`
     : "";
@@ -125,10 +129,10 @@ export function renderProductCheckout(product: ProductPurchase): string {
       <label for="product-buyer-email">Email</label><input id="product-buyer-email" name="buyerEmail" type="email" autocomplete="email" maxlength="254" required>
       ${digital ? '<p class="product-help">Your download link is sent to this address.</p>' : ""}
       ${address}
-      ${choose ? '<fieldset class="pay-choice" data-pay-choice><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>Pay directly</strong><small>By PayPal, bank transfer or similar. Your order is confirmed once your payment arrives.</small></span></label></fieldset>' : ""}
+      ${choose ? '<fieldset class="pay-choice" data-pay-choice><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>' + escape(payDirectlyLabel) + '</strong><small>By PayPal, bank transfer or similar. Your order is confirmed once your payment arrives.</small></span></label></fieldset>' : ""}
       ${manual ? '<p class="product-help">Next you’ll see how to pay. We’ll email you the details too.</p>' : ""}
       ${total}
-      <button class="product-buy" type="submit">${manual ? "Request payment details" : digital ? "Buy and download" : "Continue to checkout"}</button>
+      <button class="product-buy" type="submit">${manual ? "See how to pay" : digital ? "Buy and download" : "Continue to checkout"}</button>
       </div>
     </form></div>` : '<button class="product-buy" type="button" disabled>Buy now</button><p class="product-help">Checkout is available on your published site.</p>'}
     ${factList}
@@ -145,6 +149,16 @@ const productCheckoutScript = String.raw`function(config) {
   const button = form.querySelector('button[type="submit"]');
   let busy = false;
   let completed = false;
+  // On a "let them choose" product the button says what happens next for the chosen way to pay.
+  const cardLabel = button.textContent;
+  form.querySelectorAll('input[name="payChoice"]').forEach(function (choice) {
+    choice.addEventListener("change", function () {
+      if (busy || !choice.checked) return;
+      button.textContent = choice.value === "direct" ? "See how to pay" : cardLabel;
+      const dock = dockButton();
+      if (dock && stepOpen) dock.textContent = button.textContent;
+    });
+  });
   const priceLabel = root.querySelector("[data-product-price]");
   const totalLabel = root.querySelector("[data-product-total]");
   const stockLabel = root.querySelector("[data-product-availability]");

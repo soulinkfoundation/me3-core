@@ -161,6 +161,10 @@ describe("shop for real products", () => {
     expect(choose).toContain('name="payChoice" value="direct"');
     expect(choose).toContain('"choose":true');
     expect(choose).toContain("payDirectly: direct || undefined");
+    // The buyer is told who they pay, and the button says what happens next for each choice.
+    const named = (await generateSiteHtml({ ...base, name: "Clara Byrne", products: [{ ...product, paymentMethod: "stripe", allowPayDirectly: true }] } as never, []))["shop/print.html"];
+    expect(named).toContain("<strong>Pay Clara directly</strong>");
+    expect(named).toContain('choice.value === "direct" ? "See how to pay" : cardLabel');
     expect(await page({ paymentMethod: "stripe" })).not.toContain("data-pay-choice>");
     expect(await page({ paymentMethod: "stripe" })).toContain('"choose":false');
     // The flag means nothing on a pay-directly product.
@@ -174,6 +178,8 @@ describe("shop for real products", () => {
     expect(choose).toContain("data-pay-choice hidden");
     expect(choose).toContain('"paymentMethod":"stripe","allowPayDirectly":true');
     expect(choose).toContain("payload.payDirectly=true");
+    const named = (await generateSiteHtml({ ...base, name: "Clara Byrne", intents: { book: book({ paymentMethod: "stripe", allowPayDirectly: true }) } } as never, []))["index.html"];
+    expect(named).toContain("<strong>Pay Clara directly</strong>");
     expect(await home({ paymentMethod: "stripe" })).toContain('"paymentMethod":"stripe","allowPayDirectly":false');
     expect(await home({ paymentMethod: "manual", allowPayDirectly: true })).toContain('"paymentMethod":"manual","allowPayDirectly":false');
   });
