@@ -1435,6 +1435,7 @@ const SOUP_PLUGIN: CorePluginManifestSummary = {
     { id: "news.serving.api", path: "/api/news/servings/:id", methods: ["GET"], auth: "owner" },
     { id: "news.serving.act.api", path: "/api/news/servings/:id/act", methods: ["POST"], auth: "owner" },
     { id: "news.build.api", path: "/api/news/build", methods: ["POST"], auth: "owner" },
+    { id: "news.suggest.api", path: "/api/news/suggest", methods: ["POST"], auth: "owner" },
     { id: "news.paper.api", path: "/api/news/papers/:id", methods: ["GET"], auth: "owner" },
     { id: "news.paper.act.api", path: "/api/news/papers/:id/act", methods: ["POST"], auth: "owner" },
     { id: "news.follow.api", path: "/api/news/follow", methods: ["GET"], auth: "owner" },

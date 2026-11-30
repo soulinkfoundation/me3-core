@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   NEWS_PANTRY_LIMIT, newsBaseNames, newsCanAddTyped, newsCookSteps, newsDishEmoji, newsPantryAddTyped, newsPantryShelves, newsPantryToggle, newsPantryYours,
-  newsReceiptLines, newsSetupBack, newsSetupOrder, newsSetupOrderWithoutBase, newsTastedTotal, newsTownName, newsTypedTopic, readNewsBase, toggleNewsFeeling,
+  newsReceiptLines, newsSetupBack, newsSetupOrder, newsSetupOrderWithoutBase, newsSuggestedDishes, newsTastedTotal, newsTownName, newsTypedTopic, readNewsBase, toggleNewsFeeling,
 } from "./news-setup";
 import type { NewsBowl, NewsPaper } from "./news";
 
@@ -147,5 +147,24 @@ describe("goals as dishes (me3-6ptk.15)", () => {
     const { newsSetupOrder } = await import("./news-setup");
     const order = newsSetupOrder({ work: [], goals: [{ word: "a", label: "A", on: true }, { word: "b", label: "B", on: false }], mine: [{ word: "yoga", label: "Yoga", on: true }], base: ["hopeful"], time: "07:00", notify: true, follows: [] });
     expect(order.mine).toEqual([{ label: "A", on: true }, { label: "Yoga", on: true }]);
+  });
+});
+
+describe("dishes suggested from what you do and your mission (me3-6ptk.22)", () => {
+  it("fills an empty course with suggestions switched on", () => {
+    expect(newsSuggestedDishes([], ["hairdressing", "salon business"])).toEqual([
+      { word: "hairdressing", label: "Hairdressing", on: true },
+      { word: "salon business", label: "Salon business", on: true },
+    ]);
+  });
+  it("switches on a dish already offered, keeping its label, and keeps the rest", () => {
+    expect(newsSuggestedDishes([{ word: "ai", label: "AI", on: false }, { word: "yoga", label: "Yoga", on: false }], ["ai"])).toEqual([
+      { word: "ai", label: "AI", on: true },
+      { word: "yoga", label: "Yoga", on: false },
+    ]);
+  });
+  it("leaves a course the owner already filled alone", () => {
+    const chosen = [{ word: "coaching", label: "Coaching", on: true }];
+    expect(newsSuggestedDishes(chosen, ["hairdressing"])).toBe(chosen);
   });
 });

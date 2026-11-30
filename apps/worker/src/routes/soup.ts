@@ -3,6 +3,7 @@ import { NEWS_YOUTUBE_CALLBACK_PATH, collectNewsYouTube, newsYouTubeReturnPage, 
 import { JournalInputError } from "../journal";
 import { actOnNewsPaper, buildNewsNow, getNewsPaper, getNewsToday } from "../news-paper";
 import { getNewsSettings, updateNewsSettings } from "../news-settings";
+import { suggestNewsTopics } from "../news-suggest";
 import { isCorePluginEnabled } from "../plugins";
 import { actOnSoupServing, getSoupServing } from "../soup-servings";
 import { SOUP_PLUGIN_ID } from "../soup-taste";
@@ -49,6 +50,8 @@ export function registerSoupRoutes(app: AppHono, deps: OwnerRouteDeps) {
   app.get("/api/news/today", c => run(c, async () => getNewsToday(c.env, await owner(c))));
   app.get("/api/news/settings", c => run(c, async () => getNewsSettings(c.env, await owner(c), { profile: c.req.query("profile") === "1" })));
   app.patch("/api/news/settings", c => run(c, async () => (await updateNewsSettings(c.env, await owner(c), await body(c))).settings));
+  // Dishes for an empty sauce step, from what the owner does and their mission (me3-6ptk.22).
+  app.post("/api/news/suggest", c => run(c, async () => suggestNewsTopics(c.env, await owner(c), await body(c))));
   // Soup's curated voices for the owner's topics and feelings, for "Who do you follow?" in setup.
   app.get("/api/news/follow", c => run(c, async () => getNewsFollowList(c.env, await owner(c), { medium: c.req.query("medium") })));
   // Sources the owner names: Soup finds and checks them and returns ids to follow.

@@ -9,7 +9,7 @@ import { useNewsFollow } from "../../composables/useNewsFollow";
 import type { NewsFeelingId, NewsPaper, NewsTopicChip } from "../../utils/news";
 import { readFollowPicks } from "../../utils/news-follow";
 import {
-  NEWS_FEELINGS, NEWS_SETUP_STEPS, NEWS_SETUP_TITLES, newsCookSteps, newsDishEmoji, newsGoalDishes, newsReceiptLines, newsSetupBack, newsSetupOrder, newsSetupOrderWithoutBase,
+  NEWS_FEELINGS, NEWS_SETUP_STEPS, NEWS_SETUP_TITLES, newsCookSteps, newsDishEmoji, newsGoalDishes, newsSuggestedDishes, newsReceiptLines, newsSetupBack, newsSetupOrder, newsSetupOrderWithoutBase,
   newsTastedTotal, newsTownName, readNewsBase, toggleNewsFeeling, type NewsPantryLane, type NewsSetupSettings, type NewsSetupStep,
 } from "../../utils/news-setup";
 
@@ -174,11 +174,21 @@ async function saveProfileThenBase() {
       profile.mission = mission;
     }
     settings.value = { ...current, profile };
+    if (!current.setUp) void suggestDishes(job, mission);
     go("base");
   } catch {
     settings.value = { ...current, profile };
     error.value = "Couldn’t save that. Check your connection and try again.";
   } finally { savingProfile.value = false; }
+}
+
+/** While the owner picks feelings, ME3 suggests dishes for an empty sauce step from what they do and their mission. */
+async function suggestDishes(job: string, mission: string) {
+  try {
+    const suggested = await api.post<{ work: string[]; mine: string[] }>("/news/suggest", { work: job, mission: mission || null });
+    work.value = newsSuggestedDishes(work.value, suggested.work ?? []);
+    mine.value = newsSuggestedDishes(mine.value, suggested.mine ?? []);
+  } catch { /* An older ME3, or no answer: the owner adds their own. */ }
 }
 
 function flip(lane: NewsPantryLane | "goals", word: string) {

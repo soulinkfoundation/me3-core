@@ -157,6 +157,23 @@ export function newsGoalDishes(goals: string[], chosen: NewsTopicChip[]): NewsTo
     return [{ word, label, on: false }];
   });
 }
+/**
+ * Dishes ME3 suggested from what the owner does and their mission (me3-6ptk.22), switched on, for a
+ * course with nothing on yet. A course the owner already filled is left alone.
+ */
+export function newsSuggestedDishes(chips: NewsTopicChip[], topics: string[]): NewsTopicChip[] {
+  if (chips.some(chip => chip.on)) return chips;
+  const byWord = new Map(chips.map(chip => [chip.word, chip]));
+  const added = topics.flatMap(topic => {
+    const word = topic.replace(/\s+/g, " ").trim().toLowerCase();
+    if (!word || byWord.get(word)?.on) return [];
+    const chip = { word, label: byWord.get(word)?.label || word.charAt(0).toUpperCase() + word.slice(1), on: true };
+    byWord.set(word, chip);
+    return [chip];
+  });
+  const fresh = new Set(added.map(chip => chip.word));
+  return [...added, ...chips.filter(chip => !fresh.has(chip.word))];
+}
 /** The order as `PATCH news/settings` takes it. Goals that are on go with the owner's own topics. */
 export function newsSetupOrder(input: { work: NewsTopicChip[]; goals?: NewsTopicChip[]; mine: NewsTopicChip[]; base: NewsFeelingId[]; time: string; notify: boolean; follows: NewsFollowPick[] }): NewsSetupOrder {
   const lane = (chips: NewsTopicChip[]) => chips.map(chip => ({ label: chip.label, on: chip.on }));
