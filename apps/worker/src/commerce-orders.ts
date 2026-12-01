@@ -236,7 +236,11 @@ export async function createProductCheckout(
       paymentInstructions: `${payment.instructions}\n\nYour order is held until ${heldUntil}.`,
       messageText: extraMessage,
     });
-    if (sent.status !== "sent" && sent.status !== "pending") {
+    const emailed = sent.status === "sent" || sent.status === "pending";
+    // The pay page shows everything the email would, so the order stands without the email,
+    // as a held booking does. With no pay page the email is the only way to pay.
+    if (!emailed && payment.payPath) console.error("Payment details email was not sent for an order:", sent.error || sent.status);
+    if (!emailed && !payment.payPath) {
       await env.DB.prepare(
         `UPDATE commerce_orders SET status = 'failed', updated_at = datetime('now') WHERE id = ?`,
       )
@@ -252,7 +256,9 @@ export async function createProductCheckout(
       orderId,
       // The buyer's pay page for this order, on the host that served the site.
       ...(payment.payPath ? { payUrl: payment.payPath } : {}),
-      message: sent.status === "pending"
+      message: !emailed
+        ? "Your request is confirmed. We could not email you the payment details, so keep the next page: it shows how to pay."
+        : sent.status === "pending"
         ? "Your request is confirmed. Email delivery is still being confirmed."
         : "Your request is confirmed. Check your email for payment details.",
     };
