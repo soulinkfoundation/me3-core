@@ -1,5 +1,5 @@
 import type { AppHono, OwnerRouteDeps } from "../http/types";
-import { suggestStarterGoals } from "../agent-goal-suggestions";
+import { readGoalStepsInput, suggestGoalSteps, suggestStarterGoals } from "../agent-goal-suggestions";
 import { getGoals, updateGoals } from "../goals";
 import { isCorePluginEnabled } from "../plugins";
 import { MissionControlInputError } from "../workspace-input";
@@ -27,6 +27,23 @@ export function registerGoalRoutes(app: AppHono, deps: OwnerRouteDeps) {
       console.warn("Goal suggestions failed", error instanceof Error ? error.message : error);
       return c.json({ ok: false, goals: [] }, 503);
     }
+  });
+  // Three first steps for one goal (the game's first island); the owner edits them, then adds them as tasks.
+  app.post("/api/tasks/goals/steps/suggestions", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+    if (!(await isCorePluginEnabled(c.env, "me3.mission-control"))) {
+      return c.json({ ok: false, error: "Tasks and Projects are disabled" }, 403);
+    }
+    const input = readGoalStepsInput(await c.req.json().catch(() => null));
+    if (!input) return c.json({ error: "bad_goal" }, 400);
+    try {
+      const steps = await suggestGoalSteps(c.env, ownerId, input);
+      if (steps) return c.json({ steps });
+    } catch (error) {
+      console.warn("Goal steps failed", error instanceof Error ? error.message : error);
+    }
+    return c.json({ error: "suggestions_failed" }, 502);
   });
   app.patch("/api/tasks/goals", async (c) => {
     const ownerId = await deps.requireOwner(c);
