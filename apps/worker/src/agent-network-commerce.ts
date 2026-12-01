@@ -212,7 +212,7 @@ export async function checkNetworkOffering(env: Env, seller: NetworkSellerRef, i
   }
   if (listed.status !== 200) throw sellerError(listed, "The seller's offerings could not be read.");
   const offering = (Array.isArray(listed.body.offerings) ? listed.body.offerings : []).map(entry => parseOffering(env, entry)).find(candidate => candidate?.id === offeringId) ?? null;
-  if (!offering) return { status: "not_found" as const, seller: sellerSummary(seller), fallbackUrl: sellerPageUrl(env, seller), next: "The seller no longer offers this through agent checkout." };
+  if (!offering) return { status: "not_found" as const, seller: sellerSummary(seller), fallbackUrl: sellerPageUrl(env, seller), next: "ME3 cannot buy this for the owner: the seller does not offer it through agent checkout, often because they take payment for it directly. Give the owner the seller's page link to book or buy it there." };
   let availability: { timezone: string | null; from: string | null; to: string | null; available: boolean; slots: LiveSlot[] } | null = null;
   if (offering.kind !== "product") {
     const query = new URLSearchParams();
@@ -264,7 +264,7 @@ async function liveLine(env: Env, seller: NetworkSellerRef, requested: Requested
   if (requested.slotStart && !slotStart) throw new PaymentError("Slot start must be an exact time from the seller's availability.");
   const live = await checkNetworkOffering(env, seller, { offeringId: requested.offeringId, ...(slotStart ? { from: slotStart, to: new Date(Date.parse(slotStart) + 60_000).toISOString() } : {}) });
   if (live.status === "agent_checkout_off") throw new PaymentError(`${seller.name} has turned agent checkout off.${live.fallbackUrl ? ` The owner can book on ${live.fallbackUrl}.` : ""}`, 409);
-  if (live.status === "not_found") throw new PaymentError("The seller no longer offers this through agent checkout.", 404);
+  if (live.status === "not_found") throw new PaymentError(`ME3 cannot buy this: ${seller.name} does not offer it through agent checkout.${live.fallbackUrl ? ` The owner can book or buy it on ${live.fallbackUrl}.` : ""}`, 404);
   if (live.status === "free") throw new PaymentError(`${live.offering.title} is free. Give the owner the seller's page link instead of a payment.`, 409);
   const offering = live.offering;
   const quantity = requested.quantity === undefined || requested.quantity === null ? 1 : requested.quantity;
