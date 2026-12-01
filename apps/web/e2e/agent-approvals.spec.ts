@@ -2,7 +2,7 @@ import { test, expect } from "./fixtures/test";
 import type { Page } from "@playwright/test";
 
 const body = `${"The complete email must be reviewed before it is sent. ".repeat(40)}\n<img src=x onerror=alert(1)>\nFinal paragraph.`;
-const approval = { id: "core-1", pluginId: "me3.core", actionId: "core_mailbox_send", title: "Send launch email", summary: "Ask Ada to confirm the launch", riskLevel: "high", requestedAt: "2026-10-10T12:00:00Z", payload: { recipient: "ada@example.test", subject: "Launch review", body, target: { id: "draft-1", bodyText: body } } };
+const approval = { id: "core-1", pluginId: "me3.core", actionId: "core_mailbox_send", title: "Send launch email", summary: "Ask Ada to confirm the launch", riskLevel: "high", status: "pending", threadId: "main", requestedAt: "2026-10-10T12:00:00Z", payload: { recipient: "ada@example.test", subject: "Launch review", body, target: { id: "draft-1", bodyText: body } } };
 // UI tests: every application API and provider is simulated with synthetic owner content.
 async function fixture(page: Page, options: { pluginUnavailable?: boolean } = {}) {
   const thread = { id: "main", title: "Main conversation", status: "active", isPrimary: true };
@@ -19,7 +19,7 @@ async function fixture(page: Page, options: { pluginUnavailable?: boolean } = {}
       : path.startsWith("/assistant/threads/") && path.endsWith("/messages") ? { thread, messages: [] }
       : path === "/assistant/settings" ? { displayName: "ME3", assistantName: null }
       : path === "/ai-settings" ? { deploymentMode: "self_hosted", providers: [] }
-      : path === "/mission-control/approvals" ? { approvals: [approval] }
+      : path === "/mission-control/approvals" || path === "/assistant/approvals" ? { approvals: [approval] }
       : path === "/mission-control/agent-runs" ? { runs: [] }
       : path === "/mission-control/plugin-activity" ? { activity: [] }
       : path === "/calendar/feed" ? { events: [], bookings: [], reminders: [], tasks: [], sources: [] }
@@ -46,7 +46,7 @@ test("Core approval survives disabled plugin activity", async ({ page }) => {
   await expect(page.getByRole("dialog", { name: approval.title })).toContainText(body);
 });
 
-for (const journey of [{ surface: "Home", decision: "Approve" }, { surface: "Home", decision: "Decline" }, { surface: "Activity", decision: "Approve" }] as const) {
+for (const journey of [{ surface: "Chat", decision: "Approve" }, { surface: "Chat", decision: "Decline" }, { surface: "Activity", decision: "Approve" }] as const) {
   test(`${journey.surface} ${journey.decision} refreshes the current chat from saved history`, async ({ page }, testInfo) => {
     await fixture(page); let decided = false;
     const finalReply = journey.decision === "Approve" ? "The launch email was sent to Ada." : "The launch email was declined and remains unsent.";
@@ -57,18 +57,17 @@ for (const journey of [{ surface: "Home", decision: "Approve" }, { surface: "Hom
       expect(route.request().postDataJSON()).toEqual({ decision: journey.decision === "Approve" ? "approved" : "declined" }); decided = true;
       await route.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' });
     });
-    await page.route("**/api/mission-control/approvals?*", async route => {
+    for (const list of ["**/api/mission-control/approvals?*", "**/api/assistant/approvals?*"]) await page.route(list, async route => {
       await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ approvals: decided ? [] : [approval] }) });
     });
     await page.goto("/assistant?view=chat");
     const timeline = page.locator(".assistant-timeline"); await expect(timeline).toContainText("Please approve the launch email");
-    if (journey.surface === "Home") await page.getByRole("group", { name: "Workspace view" }).getByRole("button", { name: "Home", exact: true }).click();
-    else await page.goto("/assistant?view=chat&settings=activity");
-    await page.getByRole("button", { name: "Review", exact: true }).click();
+    if (journey.surface === "Activity") await page.goto("/assistant?view=chat&settings=activity");
+    await (journey.surface === "Activity" ? page.getByRole("dialog", { name: "Assistant settings" }) : timeline).getByRole("button", { name: "Review", exact: true }).click();
     await page.getByRole("dialog", { name: approval.title }).getByRole("button", { name: journey.decision, exact: true }).click();
-    if (journey.surface === "Home") await page.getByRole("group", { name: "Workspace view" }).getByRole("button", { name: "Chat", exact: true }).click();
-    else await page.getByRole("dialog", { name: "Assistant settings" }).getByRole("button", { name: "Close", exact: true }).click();
+    if (journey.surface === "Activity") await page.getByRole("dialog", { name: "Assistant settings" }).getByRole("button", { name: "Close", exact: true }).click();
     await expect(timeline).toContainText(finalReply); await expect(timeline).not.toContainText("Please approve the launch email");
+    await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("resolved-chat.png"), fullPage: true });
     await page.reload(); await expect(timeline).toContainText(finalReply);
   });
@@ -91,12 +90,10 @@ test("An approval refresh waits for the active response to finish", async ({ pag
     await page.goto("/assistant?view=chat"); await expect(page.locator(".assistant-timeline")).toContainText("Please approve the launch email");
     const initialReads = reads; await page.locator("#assistant-console-input").fill("Check tomorrow's reminders");
     await page.getByRole("button", { name: "Send message", exact: true }).click(); await expect.poll(() => streamStarted).toBe(true);
-    await page.getByRole("group", { name: "Workspace view" }).getByRole("button", { name: "Home", exact: true }).click();
     await page.getByRole("button", { name: "Review", exact: true }).click();
     await page.getByRole("dialog", { name: approval.title }).getByRole("button", { name: "Approve", exact: true }).click();
     await expect(page.getByRole("dialog", { name: approval.title })).not.toBeVisible();
     expect(reads).toBe(initialReads);
-    await page.getByRole("group", { name: "Workspace view" }).getByRole("button", { name: "Chat", exact: true }).click();
     await expect(page.locator(".assistant-timeline")).toContainText("Check tomorrow's reminders");
     release?.(); await expect(page.getByRole("button", { name: "Stop response", exact: true })).toHaveCount(0);
     await expect(page.locator(".assistant-timeline")).toContainText("The launch email was sent to Ada."); expect(reads).toBeGreaterThan(initialReads);
@@ -124,11 +121,19 @@ test("Stop cancels the same active server request and the local response", async
   } finally { release?.(); }
 });
 
+// Approvals are reviewed in Chat, as on the phone apps; Home does not repeat them.
+test("Home does not list approvals", async ({ page }) => {
+  await fixture(page); await page.goto("/assistant");
+  await expect(page.locator(".home-panels")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
+  await expect(page.locator(".home-panels")).not.toContainText(approval.title);
+});
+
 for (const mobile of [false, true]) for (const dark of [false, true]) {
   test(`Core review ${mobile ? "phone" : "desktop"} ${dark ? "dark" : "light"}`, async ({ page }, testInfo) => {
     await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
     await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 });
-    await fixture(page); await page.goto("/assistant");
+    await fixture(page); await page.goto("/assistant?view=chat");
     const review = page.getByRole("button", { name: "Review", exact: true }); await review.click();
     const dialog = page.getByRole("dialog", { name: approval.title });
     await expect(dialog).toContainText(body); await expect(dialog).toContainText("ada@example.test");

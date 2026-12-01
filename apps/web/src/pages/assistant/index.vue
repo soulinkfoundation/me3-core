@@ -80,6 +80,7 @@ import PersonMessageCard from "../../components/messaging/PersonMessageCard.vue"
 import { useMessagingStore } from "../../stores/messaging";
 import { placePersonCards, readMessageDraft, waitingCards, type AgentMessageDraft, type PersonMessageCard as PersonCard } from "../../utils/messagingCards";
 import ChatPayments from "../../components/payments/ChatPayments.vue";
+import ChatApprovals from "../../components/ChatApprovals.vue";
 import { createTextReveal } from "../../utils/textReveal";
 
 definePage({
@@ -865,7 +866,7 @@ watch(
   },
 );
 let assistantApprovalHistoryRefreshPending = false;
-// Bumped after each turn and thread load so payment approvals in Chat stay current.
+// Bumped after each turn and thread load so approvals in Chat stay current.
 const assistantPaymentsRefresh = ref(0);
 async function refreshAssistantAfterApproval() {
   if (assistantSending.value) { assistantApprovalHistoryRefreshPending = true; return; }
@@ -2689,7 +2690,7 @@ function messageFromUnknown(err: unknown, fallback: string) {
     <main class="assistant-main" aria-label="Assistant console">
       <section class="assistant-console" aria-label="Assistant conversation">
         <PageLoading v-if="landingPending && !siteBuilderMode" label="Opening ME3..." />
-        <HomePanels v-if="!siteBuilderMode" v-show="homeMode && !landingPending" :active="homeMode" ref="homePanels" class="assistant-home" @pointerdown="dismissComposer" @touchmove.passive="dismissComposer" @suggest="homeSuggestion" @ask="homeAsk" @approval-resolved="refreshAssistantAfterApproval" />
+        <HomePanels v-if="!siteBuilderMode" v-show="homeMode && !landingPending" :active="homeMode" ref="homePanels" class="assistant-home" @pointerdown="dismissComposer" @touchmove.passive="dismissComposer" @suggest="homeSuggestion" @ask="homeAsk" />
         <div
           v-show="siteBuilderMode || (!homeMode && !landingPending)"
           ref="assistantScrollerRef"
@@ -3326,6 +3327,14 @@ function messageFromUnknown(err: unknown, fallback: string) {
           />
 
           <ChatPayments
+            v-if="!siteBuilderMode"
+            class="assistant-message assistant-message--assistant"
+            :thread-id="assistantThreadId"
+            :refresh-key="assistantPaymentsRefresh"
+            @decided="refreshAssistantAfterApproval"
+          />
+
+          <ChatApprovals
             v-if="!siteBuilderMode"
             class="assistant-message assistant-message--assistant"
             :thread-id="assistantThreadId"

@@ -193,14 +193,12 @@ test("Put it on your own domain asks ME3 for domains, as on iOS", async ({ page 
   await expect.poll(() => state.sent).toEqual(["Can I get my own domain for my site?"]);
 });
 
-test("returning owners are not sent back to the first run, and Home's Review shows the draft card", async ({ page }) => {
+test("returning owners are not sent back to the first run, and Home does not repeat the draft", async ({ page }) => {
   await fixture(page, { bio: "Sports massage.", approvals: [{ id: "draft-1", actionId: "core_sites_starter_draft", status: "pending", threadId: "main", requestedAt: new Date().toISOString(), resolvedAt: null, payload: draftCard }] });
   await page.goto("/assistant");
   await expect(page.getByTestId("site-build-ask")).toHaveCount(0);
-  await page.getByRole("button", { name: "Review", exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog.getByTestId("site-draft-card")).toBeVisible();
-  await expect(dialog).not.toContainText("Preview Path");
+  await expect(page.locator(".home-panels")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
 });
 
 test("Show me around stays over the app while the owner does each step, keeps its place, and ends on the website", async ({ page, context }) => {
