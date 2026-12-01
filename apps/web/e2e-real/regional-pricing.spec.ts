@@ -45,8 +45,8 @@ test("save, reload and publish owner-selected country prices with a GBP default"
   await page.getByLabel("Currency 2", { exact: true }).selectOption("CAD");
   await page.getByLabel("Price 2 (CAD)", { exact: true }).fill("75");
   await expect(page.getByText("Choose a country and enter its fixed price before publishing.")).toHaveCount(0);
-  await page.getByRole("radio", { name: /Pay separately/ }).check();
-  await page.getByLabel("Payment details for this offer").fill("Contact the seller to arrange payment in the amount shown.");
+  await page.getByRole("radio", { name: /Pay me directly/ }).check();
+  await page.locator('textarea[id^="product-"][id$="-instructions"]:not(#product-delivery-instructions)').fill("Contact the seller to arrange payment in the amount shown.");
   await page.getByLabel("What happens after purchase?").fill("The guide will be emailed after payment is confirmed.");
   await page.getByLabel("Default price").click(); // Commit title edits on blur.
   const draft = await page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith("me3_wizard_state")).map(key => JSON.parse(localStorage.getItem(key) || "{}")).find(value => value.products?.length));
@@ -79,7 +79,7 @@ test("save, reload and publish owner-selected country prices with a GBP default"
   try {
     const publicPage = await fresh.newPage();
     await publicPage.goto(`http://127.0.0.1:8787/site/${handle}/products/session-guide`);
-    await expect(publicPage.locator(".product-price")).toHaveText("50.00 GBP");
+    await expect(publicPage.locator(".product-price")).toHaveText("£50");
     const saved = await page.request.get(`http://127.0.0.1:8787/api/sites/${handle}/content`);
     expect(saved.ok(), await saved.text()).toBeTruthy();
     const content = await saved.json();
