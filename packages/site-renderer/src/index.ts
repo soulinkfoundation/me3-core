@@ -7,7 +7,7 @@ import { bookingNavigationScript } from "./booking-navigation.js";
 import { bookingConfirmationMarkup, bookingConfirmationRuntime, bookingConfirmationCss } from "./booking-confirmation.js";
 export { normalizeSiteTheme, siteThemes } from "./themes.js";
 export type { SiteColorMode, SiteThemeId } from "./themes.js";
-import { renderProductCheckout, renderProductDock, productCheckoutCss, safeEnquireHref } from "./product-checkout.js";
+import { renderProductCheckout, renderProductDock, productCheckoutCss, rememberBuyerDetailsScript, safeEnquireHref } from "./product-checkout.js";
 import type { ProductOption } from "./product-offer.js";
 import { productShopCss, renderProductGallery, renderShopAvailabilityScript, renderShopCard } from "./product-shop.js";
 import { localizeRegionalPrices, regionalPricingCountries, type RegionalPrice } from "./regional-pricing.js";
@@ -1787,6 +1787,7 @@ function eventBookingWidgetScript(): string {
   if(!root||!root.matches('[data-event-booking-widget]'))return;
   var config=JSON.parse(root.querySelector('[data-event-booking-config]').textContent||'{}');
   var form=root.querySelector('[data-event-booking-form]');
+  (${rememberBuyerDetailsScript})(form);
   var statusEl=root.querySelector('[data-event-booking-status]');
   ${bookingConfirmationRuntime()}
   var occurrenceEl=root.querySelector('[data-event-occurrence]');
@@ -1913,6 +1914,7 @@ function paidBookingWidgetScript(): string {
   if(!root||!root.matches('[data-booking-widget]')) return;
   var config=JSON.parse(root.querySelector('[data-booking-config]').textContent||'{}');
   var form=root.querySelector('.booking-form');
+  (${rememberBuyerDetailsScript})(form);
   var statusEl=root.querySelector('[data-booking-status]');
   ${bookingConfirmationRuntime()}
   var dateInput=root.querySelector('input[name="localDate"]');

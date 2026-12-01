@@ -211,6 +211,9 @@ describe("the buyer's journey on a published site", () => {
     expect(html).toContain("https://paypal.me/kieran/60EUR");
     expect(html).toContain("Opens PayPal with €60.00 filled in");
     expect(html).toContain("https://revolut.me/kieran");
+    // Each way to pay names its kind, so the page can put the one used last time first.
+    expect(html).toContain('data-method="paypal"');
+    expect(html).toContain("me3_pay_method");
     expect(html).toContain("Opens Revolut. Enter €60.00 and add the reference");
     expect(html).toContain("Opens Wise with €60.00 and the reference filled in");
     expect(html).toContain("IE29 AIBK 9311 5212 3456 78");

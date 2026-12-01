@@ -1238,6 +1238,7 @@ describe("site generator", () => {
     expect(html).toContain("€80.50");
     expect(html).not.toContain("€80.5<");
     expect(html).toContain("'Hold my spot'");
+    expect(html).toContain("me3_buyer_details");
     // A card-paid offer names its price and the payment step instead of "Confirm Booking";
     // manual and pay-directly bookings keep confirming.
     expect(html).toContain("pricing&&pricing.enabled&&!payDirect&&amount>0?'Continue to payment · '+formatAmount(amount,pricing.currency):payDirect?'Hold my spot':'Confirm Booking'");

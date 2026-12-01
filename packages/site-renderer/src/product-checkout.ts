@@ -136,7 +136,7 @@ export function renderProductCheckout(product: ProductPurchase): string {
       </div>
     </form></div>` : '<button class="product-buy" type="button" disabled>Buy now</button><p class="product-help">Checkout is available on your published site.</p>'}
     ${factList}
-  </section>${product.enabled ? `<script>(${productCheckoutScript})(${config});</script>` : ""}`;
+  </section>${product.enabled ? `<script>(${rememberBuyerDetailsScript})(document.querySelector("[data-product-checkout]"));(${productCheckoutScript})(${config});</script>` : ""}`;
 }
 
 // Literal JavaScript stays independent of bundler helper functions.
@@ -419,3 +419,10 @@ export const productCheckoutCss = `
   .product-step{padding:16px}
 }
 `;
+
+/**
+ * Fills a buyer's name, email and delivery address from their last order or booking on this site, and
+ * remembers them when the form is sent. Kept in the buyer's own browser only; nothing is stored on ME3.
+ * A string, not a function, so it runs as written in every browser the site supports.
+ */
+export const rememberBuyerDetailsScript = `function(form){if(!form)return;var key='me3_buyer_details';var fields={guestName:'name',buyerName:'name',guestEmail:'email',buyerEmail:'email',line1:'line1',line2:'line2',city:'city',region:'region',postalCode:'postalCode',country:'country'};var saved={};try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{};}catch(error){saved={};}Object.keys(fields).forEach(function(name){var input=form.elements[name];var value=saved[fields[name]];if(!input||input.value||typeof value!=='string')return;input.value=value;if(input.value===value&&input.tagName==='SELECT')input.dispatchEvent(new Event('change',{bubbles:true}));});form.addEventListener('submit',function(){if(!form.checkValidity())return;Object.keys(fields).forEach(function(name){var input=form.elements[name];if(input&&typeof input.value==='string'&&input.value.trim())saved[fields[name]]=input.value.trim().slice(0,254);});try{localStorage.setItem(key,JSON.stringify(saved));}catch(error){}});}`;

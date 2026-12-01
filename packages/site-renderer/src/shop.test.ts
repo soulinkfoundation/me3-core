@@ -67,6 +67,8 @@ describe("shop for real products", () => {
   it("sells downloads without asking for an address", async () => {
     const files = await generateSiteHtml({ ...base, products: [{ slug: "pdf", title: "Prompts", price: 500, currency: "GBP", delivery: { kind: "digital", instructions: "", file: pdf } }] }, []);
     expect(files["shop/pdf.html"]).toContain("data-product-checkout");
+    // The buyer's details are remembered in their own browser for next time.
+    expect(files["shop/pdf.html"]).toContain("me3_buyer_details");
     expect(files["shop/pdf.html"]).not.toContain("Delivery address");
     expect(files["shop/pdf.html"]).toMatch(/PDF · 4\.2 MB/);
     expect(files["shop/index.html"]).toContain("Instant download");
