@@ -114,10 +114,12 @@ export function newsPageKinds(paper: Pick<NewsPaper, "pages">): NewsPageKind[] {
 }
 
 /**
- * The Home card (me3-6ptk.26, card A): one story from each of the first pages, in the paper's own
- * order (Near you's local story, the Picture House's first video, then the first story of the rest).
+ * The Home card's stories (me3-6ptk.26): one from each of the first pages, in the paper's own order
+ * (Near you's local story, the Picture House's first video, then the first story of the rest), each
+ * with the page it lives on so a tap opens the paper there.
  */
-export function newsCardItems(paper: Pick<NewsPaper, "pages">, count = 3): NewsStory[] {
+export type NewsCardItem = { story: NewsStory; page: Exclude<NewsPageKind, "end"> };
+export function newsCardItems(paper: Pick<NewsPaper, "pages">, count = 3): NewsCardItem[] {
   const { pages } = paper;
   const first: Record<Exclude<NewsPageKind, "end">, () => NewsStory | null | undefined> = {
     near: () => pages.near?.local ?? pages.near?.good,
@@ -126,14 +128,19 @@ export function newsCardItems(paper: Pick<NewsPaper, "pages">, count = 3): NewsS
     topics: () => pages.topics?.stories[0],
     front: () => pages.front.lead,
   };
-  const items: NewsStory[] = [];
+  const items: NewsCardItem[] = [];
   for (const kind of newsPageKinds(paper)) {
     if (kind === "end") continue;
     const story = first[kind]();
-    if (story && !items.some(item => item.id === story.id)) items.push(story);
+    if (story && !items.some(item => item.story.id === story.id)) items.push({ story, page: kind });
     if (items.length >= count) break;
   }
   return items;
+}
+
+/** The card shows one of them, a different one each time it loads, turn by turn. */
+export function newsCardPick(items: NewsCardItem[], turn: number): NewsCardItem | null {
+  return items.length ? items[((Math.floor(turn) % items.length) + items.length) % items.length] : null;
 }
 
 /** "Limerick · 🌧️ 14°" for the Home card's header, or just the town, or nothing. */

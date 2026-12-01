@@ -10,8 +10,7 @@ import NewsCard from "./NewsCard.vue";
 import NewsReader from "../news/NewsReader.vue";
 import NewsSettingsSheet from "../news/NewsSettingsSheet.vue";
 import NewsSetupSheet from "../news/NewsSetupSheet.vue";
-import { newsCardPlace, type NewsPaper, type NewsPaperAction, type NewsRating, type NewsToday } from "../../utils/news";
-import type { NewsSetupStep } from "../../utils/news-setup";
+import { newsCardPlace, type NewsPageKind, type NewsPaper, type NewsPaperAction, type NewsRating, type NewsToday } from "../../utils/news";
 import AppDialog from "../AppDialog.vue";
 import PaymentsNeedYou from "./PaymentsNeedYou.vue";
 import HomeGreeting from "./HomeGreeting.vue";
@@ -259,13 +258,16 @@ async function newsBuild() {
 }
 // The setup sheet (me3-6ptk.13): first setup from the intro, or "Change my order" from settings.
 // Setting up in chat still works for anyone who asks ME3 to.
-/** Setup opens where the owner asked: Feelings, Sauce or Who you follow from the last page, else the start. */
-const newsSetupStart = ref<NewsSetupStep | undefined>(undefined);
-function newsChangeOrder(step?: NewsSetupStep) { newsSettingsOpen.value = false; newsReader.value = false; newsSetupStart.value = step; newsSetupOpen.value = true; }
-function newsSetupClosed() { newsSetupOpen.value = false; newsSetupStart.value = undefined; void loadNews(); }
+/** The Home card opens the paper on the page its story lives on (me3-6ptk.26). */
+const newsStartPage = ref<NewsPageKind | undefined>(undefined);
+function openNewsAt(page?: NewsPageKind) { newsStartPage.value = page; newsReader.value = true; }
+watch(newsReader, open => { if (!open) newsStartPage.value = undefined; });
+/** Changing the order walks the whole setup again, from the settings or the paper's last page. */
+function newsChangeOrder() { newsSettingsOpen.value = false; newsReader.value = false; newsSetupOpen.value = true; }
+function newsSetupClosed() { newsSetupOpen.value = false; void loadNews(); }
 /** Setup just cooked the first paper: show it on Home and open it. */
 function newsSetupFinished(paper: NewsPaper) {
-  newsSetupOpen.value = false; newsSetupStart.value = undefined;
+  newsSetupOpen.value = false;
   if (news.value) news.value = { ...news.value, setUp: true, paper };
   newsReader.value = true;
   void loadNews();
@@ -728,7 +730,7 @@ onBeforeUnmount(() => {
               </template>
               <HomeNotesCard :ref="el => { notesCard = el as typeof notesCard }" v-model:open="notesOpen" :notes="notes" @saved="noteSaved" />
             </template>
-            <NewsCard v-else-if="card === 'soup' && news" :today="news" :building="newsBuilding" @setup="newsChangeOrder()" @open="newsReader = true" />
+            <NewsCard v-else-if="card === 'soup' && news" :today="news" :building="newsBuilding" @setup="newsChangeOrder()" @open="openNewsAt" />
             <template v-else-if="card === 'people'"><template v-if="peopleCard.state === 'people'"><button v-for="person in peopleCard.people" :key="person.id" type="button" class="home-person" @click="openPersonId = person.id"><PersonAvatar :contact="person" :size="40" /><strong>{{ firstName(person.name) }}</strong><span class="home-muted home-person__since">{{ formatSinceShort(person.lastInTouchAt) || 'Not yet' }}</span></button></template><p v-else class="home-muted">All caught up.</p></template>
           </div>
         </article>
@@ -750,9 +752,9 @@ onBeforeUnmount(() => {
     </AppDialog>
     <CustomCardAbout :record="aboutCard" :working="aboutWorking" @close="aboutCardId = null" @rollback="rollbackCard" @remove="removeCard" @change="aboutCard && changeWithME3(aboutCard)" />
     <PersonSheet :contact="openPerson" @close="openPersonId = null" />
-    <NewsReader v-if="newsReader && newsPaper && news" :paper="newsPaper" :next-time="news.nextTime" @close="newsReader = false" @done="newsDone" @settings="newsSettingsOpen = true" @rate="newsRate" @ask="newsAsk" @order="newsChangeOrder" />
+    <NewsReader v-if="newsReader && newsPaper && news" :paper="newsPaper" :next-time="news.nextTime" :start-page="newsStartPage" @close="newsReader = false" @done="newsDone" @settings="newsSettingsOpen = true" @rate="newsRate" @ask="newsAsk" @order="newsChangeOrder" />
     <NewsSettingsSheet :open="newsSettingsOpen" @close="newsSettingsOpen = false" @order="newsChangeOrder" />
-    <NewsSetupSheet v-if="newsSetupOpen" :start="newsSetupStart" @close="newsSetupClosed" @finished="newsSetupFinished" />
+    <NewsSetupSheet v-if="newsSetupOpen" @close="newsSetupClosed" @finished="newsSetupFinished" />
   </div>
 </template>
 

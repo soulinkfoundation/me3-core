@@ -16,8 +16,6 @@ import {
 // The Morning News setup sheet on the web (me3-6ptk.13), ported from iOS: ME3 takes your order to
 // The Human Soup and cooks your paper. The kitchen look (awning, cream walls, chalkboard menu, a
 // receipt on gingham, a deli LED sign) is kept to this sheet. Mock-up: docs/design/mockups/morning-news-setup.
-// `start`: a step to open at when the owner changes one part of their order from the paper (me3-6ptk.26).
-const props = defineProps<{ start?: NewsSetupStep }>();
 const emit = defineEmits<{ close: []; finished: [paper: NewsPaper] }>();
 
 const step = ref<NewsSetupStep>("intro");
@@ -111,7 +109,7 @@ async function load() {
     follow.follows.value = readFollowPicks(loaded.follows);
     follow.savedYouTube.value = loaded.youtube?.channels.length ? loaded.youtube.channels : null;
     // Owners coming back to change their order skip the intro.
-    if (loaded.setUp && step.value === "intro") step.value = props.start ?? "profile";
+    if (loaded.setUp && step.value === "intro") step.value = "profile";
   } catch { if (alive) loadFailed.value = true; }
 }
 onMounted(load);

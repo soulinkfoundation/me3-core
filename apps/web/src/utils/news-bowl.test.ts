@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newsBillLines, newsCardItems, newsCardPlace, newsEventWhen, newsFeelingTag, newsPageKinds, type NewsBowl, type NewsPaper } from "./news";
+import { newsBillLines, newsCardItems, newsCardPick, newsCardPlace, newsEventWhen, newsFeelingTag, newsPageKinds, type NewsBowl, type NewsPaper } from "./news";
 
 const bowl: NewsBowl = {
   sources: 212, voices: 3, fromVoices: 2, base: ["hopeful", "know"], bigStories: true, sauce: ["Coaching", "Yoga"], fromSauce: 4,
@@ -56,7 +56,12 @@ describe("the Home card (me3-6ptk.26)", () => {
     near: { city: "Limerick", weather: { emoji: "🌧️", temp: "14°", text: "Drizzle" }, local: story("local"), good: null },
   } };
   it("takes one story from each of the first pages, in the paper's order", () => {
-    expect(newsCardItems(paper).map(item => item.id)).toEqual(["local", "reel", "work"]);
+    expect(newsCardItems(paper).map(item => [item.story.id, item.page])).toEqual([["local", "near"], ["reel", "media"], ["work", "work"]]);
+  });
+  it("shows one at a time, turn by turn", () => {
+    const items = newsCardItems(paper);
+    expect([0, 1, 2, 3].map(turn => newsCardPick(items, turn)?.story.id)).toEqual(["local", "reel", "work", "local"]);
+    expect(newsCardPick([], 4)).toBeNull();
   });
   it("puts the town and the weather in the header", () => {
     expect(newsCardPlace(paper)).toBe("Limerick · 🌧️ 14°");

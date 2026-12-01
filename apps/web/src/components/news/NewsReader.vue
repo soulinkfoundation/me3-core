@@ -4,19 +4,19 @@ import Button from "../Button.vue";
 import UiIcon from "../UiIcon.vue";
 import NewsPhoto from "./NewsPhoto.vue";
 import NewsStoryRow from "./NewsStoryRow.vue";
-import type { NewsSetupStep } from "../../utils/news-setup";
-import { NEWS_PAGE_TITLES, newsBillLines, newsDate, newsEventWhen, newsEmbedUrl, newsFeelingTag, newsLength, newsPageKinds, newsSharedLine, type NewsPaper, type NewsRating, type NewsStory } from "../../utils/news";
+import { NEWS_PAGE_TITLES, newsBillLines, newsDate, newsEventWhen, newsEmbedUrl, newsFeelingTag, newsLength, newsPageKinds, newsSharedLine, type NewsPageKind, type NewsPaper, type NewsRating, type NewsStory } from "../../utils/news";
 
 // The paper, opened (me3-6ptk.5): a handful of pages you flick through, with a page turn. Swipe,
 // tap the edges or the dots, or use the arrow keys; with a mouse there are arrows too. The page's
 // name sits in the top bar, so the page starts with its stories. A paper has an end, where you can
 // say how it was. Anywhere on a story opens it at its source; a video plays here only after a tap,
 // in a player over the whole screen so the rest of the page doesn't distract.
-const props = defineProps<{ paper: NewsPaper; nextTime: string }>();
-const emit = defineEmits<{ close: []; done: []; settings: []; rate: [rating: NewsRating]; ask: [prompt: string]; order: [step: NewsSetupStep] }>();
+// `startPage`: the page to open on, when the Home card's story lives further in (me3-6ptk.26).
+const props = defineProps<{ paper: NewsPaper; nextTime: string; startPage?: NewsPageKind }>();
+const emit = defineEmits<{ close: []; done: []; settings: []; rate: [rating: NewsRating]; ask: [prompt: string]; order: [] }>();
 
 const kinds = computed(() => newsPageKinds(props.paper));
-const index = ref(0);
+const index = ref(Math.max(0, props.startPage ? newsPageKinds(props.paper).indexOf(props.startPage) : 0));
 const direction = ref<"next" | "prev" | "">("");
 const kind = computed(() => kinds.value[index.value]);
 const last = computed(() => kinds.value.length - 1);
@@ -99,9 +99,6 @@ const bill = computed(() => props.paper.bowl ? newsBillLines(props.paper.bowl, p
 const billHead = computed(() => `Table for one · ${newsDate(props.paper.dateKey, "short")} · ${props.paper.time}`);
 const near = computed(() => props.paper.pages.near);
 const whatsOn = computed(() => (near.value?.whatsOn || []).map(story => ({ story, when: story.event ? newsEventWhen(story.event.startsAt) : null })));
-// "Change your order" (me3-6ptk.26): straight to the step of setup the owner wants to change.
-const orderOpen = ref(false);
-const orderSteps: Array<{ step: NewsSetupStep; label: string }> = [{ step: "base", label: "Feelings" }, { step: "sauce", label: "Sauce" }, { step: "follow", label: "Who you follow" }];
 /** The episode whose summary is open on the Picture House, by story id. */
 const about = ref<string | null>(null);
 </script>
@@ -211,8 +208,7 @@ const about = ref<string | null>(null);
               <p class="news-bill__thanks">Thank you, come again</p>
             </div>
             <!-- One line to change what comes tomorrow; after "Not for me" it asks. -->
-            <button type="button" class="news-order" :aria-expanded="orderOpen" @click="orderOpen = !orderOpen">🧾 {{ paper.rating === 'sleepy' ? 'Change your order?' : 'Change your order' }}</button>
-            <div v-if="orderOpen" class="news-order__steps"><button v-for="choice in orderSteps" :key="choice.step" type="button" @click="emit('order', choice.step)">{{ choice.label }}</button></div>
+            <button type="button" class="news-order" @click="emit('order')">🧾 {{ paper.rating === 'sleepy' ? 'Change your order?' : 'Change your order' }}</button>
             <span class="news-src news-end__ask">How did it taste?</span>
             <div class="news-rate">
               <button v-for="rating in ratings" :key="rating.id" type="button" :class="{ 'is-on': paper.rating === rating.id }" :aria-pressed="paper.rating === rating.id" @click="emit('rate', rating.id)"><span aria-hidden="true">{{ rating.emoji }}</span>{{ rating.label }}</button>
@@ -359,10 +355,8 @@ a.news-listen:hover { background: var(--ui-surface-muted); }
 .news-listen-box--strip .news-listen__ti { font-size: 14.5px; }
 .news-soupfoot { margin-top: 14px; }
 .news-soupfoot a { color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
-.news-order { align-self: stretch; margin-top: 12px; padding: 11px; border: 1.5px solid var(--ui-text); border-radius: 12px; background: none; color: var(--ui-text); font: inherit; font-weight: 650; cursor: pointer; }
-.news-order:hover { background: var(--ui-surface-muted); }
-.news-order__steps { display: flex; gap: 8px; align-self: stretch; }
-.news-order__steps button { flex: 1; padding: 9px 6px; border: 0; border-radius: 999px; background: var(--ui-surface-muted); color: var(--ui-text); font: inherit; font-size: 14px; cursor: pointer; }
+.news-order { margin-top: 10px; padding: 8px 12px; border: 0; background: none; color: var(--ui-text); font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
+.news-order:hover { background: none; text-decoration-thickness: 2px; }
 .news-listen__about { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; box-shadow: inset 0 1px 0 var(--ui-border); font-size: 14px; line-height: 1.4; color: var(--ui-text-muted); }
 .news-listen__about span { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .news-listen__about a { color: var(--ui-text); font-weight: 650; }
