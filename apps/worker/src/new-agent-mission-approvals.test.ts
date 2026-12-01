@@ -41,7 +41,7 @@ describe("Core agent approvals on existing client routes", () => {
     expect(await all.json()).toEqual({ approvals: [] });
   });
 
-  it("resumes Core decisions before the plugin guard and maps existing rejected decisions", async () => {
+  it("resumes Core decisions and maps existing rejected decisions", async () => {
     const f = fixture(); const id = await approval(f);
     expect((await post(f, id, { confirmed: true })).status).toBe(400);
     const result = await post(f, id, { decision: "approved" });
@@ -53,15 +53,15 @@ describe("Core agent approvals on existing client routes", () => {
     expect((await post(f, id, { decision: "rejected" })).status).toBe(409);
   });
 
-  it("merges enabled plugin approvals and keeps their existing resolution behavior", async () => {
+  it("ignores legacy mission_approvals rows, even with Tasks and Projects enabled", async () => {
     const f = fixture(true); const id = await approval(f);
     f.raw.exec(`INSERT INTO mission_approvals (id,user_id,plugin_id,action_id,title,risk_level,status)
       VALUES ('plugin-approval','alice','me3.mission-control','review','Review project','medium','pending');`);
     const response = await f.app.request("/api/mission-control/approvals?status=pending", {}, f.env);
     const data = await response.json() as { approvals: Array<{ id: string }> };
-    expect(data.approvals.map(card => card.id).sort()).toEqual([id, "plugin-approval"].sort());
-    expect((await post(f, "plugin-approval", { decision: "approved" })).status).toBe(200);
-    expect(f.raw.prepare("SELECT status FROM mission_approvals WHERE id='plugin-approval'").get()?.status).toBe("approved");
+    expect(data.approvals.map(card => card.id)).toEqual([id]);
+    expect((await post(f, "plugin-approval", { decision: "approved" })).status).toBe(404);
+    expect(f.raw.prepare("SELECT status FROM mission_approvals WHERE id='plugin-approval'").get()?.status).toBe("pending");
     expect(f.resumes()).toBe(0);
   });
 });

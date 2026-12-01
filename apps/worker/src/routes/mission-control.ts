@@ -23,7 +23,6 @@ import {
   getMissionSetup,
   getMissionTaskDetail,
   listMissionAgentRuns,
-  listMissionApprovals,
   listMissionContextSources,
   listJournalEntryLinks,
   listMissionMemory,
@@ -31,7 +30,6 @@ import {
   listMissionProjects,
   listMissionTaskPage,
   listMissionDaemonAudit,
-  resolveMissionApproval,
   restoreMissionTask,
   startMissionDaemonPairing,
   submitMissionWeeklyReview,
@@ -406,51 +404,25 @@ export function registerMissionControlRoutes(app: AppHono, deps: OwnerRouteDeps)
     }
   });
 
+  // Assistant approvals only. Released mobile builds still read and decide them here.
   app.get("/api/mission-control/approvals", async (c) => {
     const ownerId = await deps.requireOwner(c);
     if (!ownerId) return deps.unauthorized(c);
-    try {
-      const coreApprovals = await listNewAgentApprovals(c.env, ownerId, c.req.query("status"));
-      const pluginApprovals = await isCorePluginEnabled(c.env, "me3.mission-control")
-        ? await listMissionApprovals(c.env, ownerId, c.req.query("status")) : [];
-      const approvals = [...coreApprovals, ...pluginApprovals];
-      approvals.sort((a, b) => Date.parse(b.requestedAt) - Date.parse(a.requestedAt));
-      return c.json({ approvals: approvals.slice(0, 100) });
-    } catch (error) {
-      return missionControlErrorResponse(c, error);
-    }
+    return c.json({ approvals: await listNewAgentApprovals(c.env, ownerId, c.req.query("status")) });
   });
 
   app.post("/api/mission-control/approvals/:id", async (c) => {
     const ownerId = await deps.requireOwner(c);
     if (!ownerId) return deps.unauthorized(c);
-    {
-      const approval = await c.env.DB.prepare("SELECT id FROM me3_agent_approvals WHERE id = ? AND owner_id = ?")
-        .bind(c.req.param("id"), ownerId).first();
-      if (approval) {
-        const body = await c.req.json<{ decision?: unknown; status?: unknown; action?: unknown; deviceAuthentication?: unknown }>().catch(() => null);
-        const value = body?.decision ?? body?.status ?? body?.action;
-        const decision = value === "approved" || value === "approve" ? "approved"
-          : value === "rejected" || value === "declined" || value === "reject" || value === "cancelled" ? "declined" : null;
-        if (!decision) return c.json({ ok: false, error: "Decision is required" }, 400);
-        return decideNewAgentApproval(c, ownerId, c.req.param("id"), decision, { sessionIssuedAt: await deps.ownerSessionIssuedAt?.(c) ?? null, deviceAuthentication: body?.deviceAuthentication });
-      }
-    }
-    const blocked = await requireMissionControlPlugin(c);
-    if (blocked) return blocked;
-
-    try {
-      return c.json(
-        await resolveMissionApproval(
-          c.env,
-          ownerId,
-          c.req.param("id"),
-          await c.req.json().catch(() => ({})),
-        ),
-      );
-    } catch (error) {
-      return missionControlErrorResponse(c, error);
-    }
+    const approval = await c.env.DB.prepare("SELECT id FROM me3_agent_approvals WHERE id = ? AND owner_id = ?")
+      .bind(c.req.param("id"), ownerId).first();
+    if (!approval) return c.json({ ok: false, error: "Approval not found" }, 404);
+    const body = await c.req.json<{ decision?: unknown; status?: unknown; action?: unknown; deviceAuthentication?: unknown }>().catch(() => null);
+    const value = body?.decision ?? body?.status ?? body?.action;
+    const decision = value === "approved" || value === "approve" ? "approved"
+      : value === "rejected" || value === "declined" || value === "reject" || value === "cancelled" ? "declined" : null;
+    if (!decision) return c.json({ ok: false, error: "Decision is required" }, 400);
+    return decideNewAgentApproval(c, ownerId, c.req.param("id"), decision, { sessionIssuedAt: await deps.ownerSessionIssuedAt?.(c) ?? null, deviceAuthentication: body?.deviceAuthentication });
   });
 
   app.get("/api/mission-control/agent-runs", async (c) => {

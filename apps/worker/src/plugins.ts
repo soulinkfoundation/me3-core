@@ -513,18 +513,6 @@ const MISSION_CONTROL_PLUGIN: CorePluginManifestSummary = {
       auth: "owner",
     },
     {
-      id: "mission.approvals.api",
-      path: "/api/mission-control/approvals",
-      methods: ["GET"],
-      auth: "owner",
-    },
-    {
-      id: "mission.approval.api",
-      path: "/api/mission-control/approvals/:id",
-      methods: ["POST"],
-      auth: "owner",
-    },
-    {
       id: "mission.runs.api",
       path: "/api/mission-control/agent-runs",
       methods: ["GET"],
@@ -1040,6 +1028,19 @@ const AGENT_CHAT_PLUGIN: CorePluginManifestSummary = {
     {
       id: "agent.sandbox.api",
       path: "/api/agent/sandbox",
+      methods: ["POST"],
+      auth: "owner",
+    },
+    // Assistant approvals on the paths released mobile builds call.
+    {
+      id: "mission.approvals.api",
+      path: "/api/mission-control/approvals",
+      methods: ["GET"],
+      auth: "owner",
+    },
+    {
+      id: "mission.approval.api",
+      path: "/api/mission-control/approvals/:id",
       methods: ["POST"],
       auth: "owner",
     },

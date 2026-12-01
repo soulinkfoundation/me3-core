@@ -145,23 +145,6 @@ type MissionTaskCursor =
       id: string;
     };
 
-type MissionApprovalRow = {
-  id: string;
-  user_id: string;
-  plugin_id: string;
-  action_id: string;
-  title: string;
-  summary: string | null;
-  payload_json: string;
-  risk_level: "low" | "medium" | "high";
-  status: "pending" | "approved" | "rejected" | "expired" | "cancelled";
-  requested_by: string;
-  resolved_by: string | null;
-  requested_at: string;
-  resolved_at: string | null;
-  expires_at: string | null;
-};
-
 type MissionAgentRunRow = {
   id: string;
   user_id: string;
@@ -977,65 +960,6 @@ export async function deleteArchivedMissionTask(env: Env, userId: string, taskId
     .bind(taskId, userId)
     .run();
   return { ok: true };
-}
-
-export async function listMissionApprovals(
-  env: Env,
-  userId: string,
-  statusInput?: unknown,
-  limitInput = 50,
-) {
-  const status =
-    statusInput === "approved" ||
-    statusInput === "rejected" ||
-    statusInput === "expired" ||
-    statusInput === "cancelled" ||
-    statusInput === "pending"
-      ? statusInput
-      : null;
-  const limit = Math.max(1, Math.min(limitInput, 100));
-  const rows = await env.DB.prepare(
-    `SELECT id, user_id, plugin_id, action_id, title, summary, payload_json,
-            risk_level, status, requested_by, resolved_by, requested_at, resolved_at, expires_at
-     FROM mission_approvals
-     WHERE user_id = ? AND (? IS NULL OR status = ?)
-     ORDER BY requested_at DESC
-     LIMIT ?`,
-  )
-    .bind(userId, status, status, limit)
-    .all<MissionApprovalRow>();
-  return (rows.results || []).map(serializeApproval);
-}
-
-export async function resolveMissionApproval(
-  env: Env,
-  userId: string,
-  approvalId: string,
-  input: unknown,
-) {
-  const body = isRecord(input) ? input : {};
-  const decision =
-    body.decision === "approved" || body.status === "approved"
-      ? "approved"
-      : body.decision === "rejected" || body.status === "rejected"
-        ? "rejected"
-        : body.decision === "cancelled" || body.status === "cancelled"
-          ? "cancelled"
-          : null;
-  if (!decision) throw new MissionControlInputError("Decision is required");
-
-  const result = await env.DB.prepare(
-    `UPDATE mission_approvals
-     SET status = ?, resolved_by = ?, resolved_at = datetime('now')
-     WHERE id = ? AND user_id = ? AND status = 'pending'`,
-  )
-    .bind(decision, userId, approvalId, userId)
-    .run();
-  if ((result.meta?.changes || 0) === 0) {
-    throw new MissionControlInputError("Pending approval not found", 404);
-  }
-
-  return { approval: (await listMissionApprovals(env, userId, decision, 1))[0] };
 }
 
 export async function listMissionAgentRuns(env: Env, userId: string, limitInput = 50) {
@@ -2928,25 +2852,6 @@ function serializeJournalProjectLink(row: JournalProjectLinkRow) {
     entryDate: row.entry_date,
     entryTitle: row.entry_title,
     taskTitle: row.task_title,
-  };
-}
-
-function serializeApproval(row: MissionApprovalRow) {
-  return {
-    id: row.id,
-    userId: row.user_id,
-    pluginId: row.plugin_id,
-    actionId: row.action_id,
-    title: row.title,
-    summary: row.summary,
-    payload: parseJsonRecord(row.payload_json),
-    riskLevel: row.risk_level,
-    status: row.status,
-    requestedBy: row.requested_by,
-    resolvedBy: row.resolved_by,
-    requestedAt: row.requested_at,
-    resolvedAt: row.resolved_at,
-    expiresAt: row.expires_at,
   };
 }
 
