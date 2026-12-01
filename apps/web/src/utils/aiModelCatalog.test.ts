@@ -16,6 +16,8 @@ describe("AI model catalog", () => {
     expect(visibleLabels([])).toEqual([
       "DeepSeek V4.1 Flash",
       "Gemma 4 26B",
+      "Gemini 3.8 Flash",
+      "Gemini 4 Hydrogen",
       "GLM 5.2",
       "Qwen3",
       "GPT-OSS 120B",

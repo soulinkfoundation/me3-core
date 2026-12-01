@@ -36,7 +36,7 @@ const AI_MODEL_CAPABILITY_RECORDS: readonly AiModelCapabilityRecord[] = [
     capabilities: ["text", "image_input", "long-context", "reasoning", "tool-use"] as AiAgentModelCapability[],
   })),
   // Image input through the gateway's Chat Completions shape is not verified for Gemini yet.
-  ...["google/gemini-4-carbon", "google/gemini-3.8-flash"].map(model => ({
+  ...["google/gemini-4-carbon", "google/gemini-4-hydrogen", "google/gemini-3.8-flash"].map(model => ({
     providerId: "workers-ai" as const,
     model,
     capabilities: ["text", "long-context", "reasoning", "tool-use"] as AiAgentModelCapability[],
