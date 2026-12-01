@@ -7,8 +7,8 @@ import { emptySoupTaste, readNewsPrefs } from "./soup-taste";
 
 describe("who to follow", () => {
   it("asks Soup with topic words, feelings and a country only", () => {
-    const params = soupFollowQuery({ topics: ["Coaching", "AI agents", ""], feelings: ["hopeful", "know", "connected"], country: "IE", limit: 50 });
-    expect(Object.fromEntries(params)).toEqual({ topics: "coaching,ai agents", feelings: "hopeful,know", country: "IE", limit: "30" });
+    const params = soupFollowQuery({ topics: ["Coaching", "AI agents", ""], feelings: ["hopeful", "know", "connected"], country: "IE", limit: 80 });
+    expect(Object.fromEntries(params)).toEqual({ topics: "coaching,ai agents", feelings: "hopeful,know", country: "IE", limit: "50" });
   });
 
   it("keeps only usable voices from Soup", () => {

@@ -316,7 +316,7 @@ export function soupFollowQuery(request: SoupFollowRequest): URLSearchParams {
   if (request.feelings.length) params.set("feelings", request.feelings.slice(0, 2).join(","));
   if (request.country && /^[A-Z]{2}$/.test(request.country)) params.set("country", request.country);
   if (request.medium) params.set("medium", request.medium);
-  params.set("limit", String(Math.min(Math.max(request.limit ?? 24, 1), 30)));
+  params.set("limit", String(Math.min(Math.max(request.limit ?? 24, 1), 50)));
   return params;
 }
 
