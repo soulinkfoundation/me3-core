@@ -21,7 +21,7 @@ function timeChoices(current: string) { return [...new Set([...NEWS_TIME_CHOICES
 const voicesOpen = ref(false);
 const follow = useNewsFollow();
 let saveTimer: number | undefined;
-function openVoices() { voicesOpen.value = !voicesOpen.value; if (voicesOpen.value) void follow.load(readFollowPicks(settings.value?.follows)); }
+function openVoices() { voicesOpen.value = !voicesOpen.value; if (voicesOpen.value) { follow.savedYouTube.value = settings.value?.youtube?.channels.length ? settings.value.youtube.channels : null; void follow.load(readFollowPicks(settings.value?.follows)); } }
 const ids = (list: Array<{ id: string }> | undefined) => (list || []).map(entry => entry.id).join(",");
 watch(follow.follows, follows => {
   // Loading the list isn't a change; saving the same voices would mark the order as changed.

@@ -28,12 +28,19 @@ async function addYouTube(channels: Parameters<typeof props.state.addYouTube>[0]
     </div>
     <form class="news-follow__field" @submit.prevent="addOwn">
       <UiIcon name="Search" :size="16" />
-      <input v-model="own" type="text" maxlength="300" placeholder="Someone else? A name, @handle or link" aria-label="Add someone else by name, @handle or link" autocomplete="off" autocapitalize="off" spellcheck="false" />
+      <input v-model="own" type="text" maxlength="300" placeholder="A name, @handle, or any Substack or blog link" aria-label="Add someone else by name, @handle or link" autocomplete="off" autocapitalize="off" spellcheck="false" />
       <span v-if="state.ownBusy.value" class="news-follow__spinner" aria-label="Looking that up" />
       <button v-else-if="own.trim()" type="submit" class="news-follow__add">Add</button>
     </form>
     <p v-if="state.ownNote.value" class="news-follow__note" role="status">{{ state.ownNote.value }}</p>
-    <button type="button" class="news-follow__field news-follow__youtube" @click="state.connectYouTube()">
+    <!-- Once brought in, the list is kept on the owner's install: it opens again without Google (me3-6ptk.26). -->
+    <div v-if="state.savedYouTube.value?.length" class="news-follow__field news-follow__youtube">
+      <UiIcon name="Youtube" :size="18" />
+      <button type="button" class="news-follow__open" @click="state.openSavedYouTube()">Your YouTube <small>{{ state.savedYouTube.value.length }} channels</small></button>
+      <span v-if="state.youtubeBusy.value" class="news-follow__spinner" aria-label="Waiting for YouTube" />
+      <button v-else type="button" class="news-follow__refresh" @click="state.connectYouTube()">Refresh</button>
+    </div>
+    <button v-else type="button" class="news-follow__field news-follow__youtube" @click="state.connectYouTube()">
       <UiIcon name="Youtube" :size="18" />
       <span>Bring in your YouTube subscriptions</span>
       <span v-if="state.youtubeBusy.value" class="news-follow__spinner" aria-label="Waiting for YouTube" />
@@ -73,6 +80,9 @@ async function addYouTube(channels: Parameters<typeof props.state.addYouTube>[0]
 .news-follow__field input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ui-text); font: inherit; font-size: 15px; box-shadow: none; }
 .news-follow__add, .news-follow__retry { min-height: 0; padding: 0; border: 0; background: none; color: var(--ui-text); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .news-follow__youtube { cursor: pointer; text-align: left; }
+.news-follow__open { flex: 1; display: flex; align-items: baseline; gap: 8px; padding: 0; border: 0; background: none; color: var(--ui-text); font: inherit; font-size: 15px; font-weight: 600; text-align: left; cursor: pointer; }
+.news-follow__open small { font-size: 13px; font-weight: 400; color: var(--ui-text-muted); }
+.news-follow__refresh { padding: 0; border: 0; background: none; color: var(--ui-text-muted); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .news-follow__youtube > span:first-of-type { flex: 1; color: var(--ui-text); font-size: 15px; font-weight: 600; }
 .news-follow__youtube :deep(svg:first-child) { color: #db1c1c; }
 .news-follow__spinner { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--ui-border-strong); border-top-color: var(--ui-text); animation: news-follow-spin .8s linear infinite; }

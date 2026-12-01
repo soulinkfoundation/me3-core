@@ -10,7 +10,8 @@ import NewsCard from "./NewsCard.vue";
 import NewsReader from "../news/NewsReader.vue";
 import NewsSettingsSheet from "../news/NewsSettingsSheet.vue";
 import NewsSetupSheet from "../news/NewsSetupSheet.vue";
-import { type NewsPaper, type NewsPaperAction, type NewsRating, type NewsToday } from "../../utils/news";
+import { newsCardPlace, type NewsPaper, type NewsPaperAction, type NewsRating, type NewsToday } from "../../utils/news";
+import type { NewsSetupStep } from "../../utils/news-setup";
 import AppDialog from "../AppDialog.vue";
 import PaymentsNeedYou from "./PaymentsNeedYou.vue";
 import HomeGreeting from "./HomeGreeting.vue";
@@ -212,9 +213,9 @@ const newsFresh = ref(false);
 let newsOpenWhenLoaded = false;
 // On Home: the intro until News is set up, then today's paper unless it is hidden until tomorrow.
 const newsShow = computed(() => Boolean(news.value) && (!news.value!.setUp || newsBuilding.value || Boolean(newsPaper.value && !newsPaper.value.hiddenAt)));
-const newsRead = computed(() => Boolean(newsPaper.value?.readAt));
+// The card looks the same once the paper is read (me3-6ptk.26): the town and its weather sit in the header.
 // Once read, the card says when the next paper comes.
-const newsDetail = computed(() => newsPaper.value?.readAt && news.value ? `Read · tomorrow at ${news.value.nextTime}` : "");
+const newsDetail = computed(() => newsPaper.value ? newsCardPlace(newsPaper.value) : "");
 /** The card drops onto Home once for each new paper, and again when it is brought back. */
 function landNews(paper?: NewsPaper) {
   if (paper) {
@@ -258,11 +259,13 @@ async function newsBuild() {
 }
 // The setup sheet (me3-6ptk.13): first setup from the intro, or "Change my order" from settings.
 // Setting up in chat still works for anyone who asks ME3 to.
-function newsChangeOrder() { newsSettingsOpen.value = false; newsReader.value = false; newsSetupOpen.value = true; }
-function newsSetupClosed() { newsSetupOpen.value = false; void loadNews(); }
+/** Setup opens where the owner asked: Feelings, Sauce or Who you follow from the last page, else the start. */
+const newsSetupStart = ref<NewsSetupStep | undefined>(undefined);
+function newsChangeOrder(step?: NewsSetupStep) { newsSettingsOpen.value = false; newsReader.value = false; newsSetupStart.value = step; newsSetupOpen.value = true; }
+function newsSetupClosed() { newsSetupOpen.value = false; newsSetupStart.value = undefined; void loadNews(); }
 /** Setup just cooked the first paper: show it on Home and open it. */
 function newsSetupFinished(paper: NewsPaper) {
-  newsSetupOpen.value = false;
+  newsSetupOpen.value = false; newsSetupStart.value = undefined;
   if (news.value) news.value = { ...news.value, setUp: true, paper };
   newsReader.value = true;
   void loadNews();
@@ -614,7 +617,7 @@ onBeforeUnmount(() => {
             </template>
           </CustomCardFace>
         </article>
-        <article v-else :ref="el => setCardElement(card, el)" class="home-card" :class="{ 'home-card--landing': card === 'soup' && newsFresh, 'home-card--line': card === 'soup' && newsRead }" :aria-label="cards[card].title" @contextmenu.prevent="openMenu(card)" @pointerdown="beginPress($event, card)" @pointermove="trackPress" @pointerup="cancelPress" @pointercancel="cancelPress">
+        <article v-else :ref="el => setCardElement(card, el)" class="home-card" :class="{ 'home-card--landing': card === 'soup' && newsFresh }" :aria-label="cards[card].title" @contextmenu.prevent="openMenu(card)" @pointerdown="beginPress($event, card)" @pointermove="trackPress" @pointerup="cancelPress" @pointercancel="cancelPress">
           <header class="home-card__header">
             <!-- News opens the paper in place; a RouterLink here would also navigate, since its own click handler runs before ours. -->
             <button v-if="card === 'soup' && newsPaper" type="button" class="home-card__title" @click="newsReader = true"><span class="home-emoji" aria-hidden="true">{{ cards[card].emoji }}</span><span>{{ cards[card].title }}</span></button>
@@ -725,7 +728,7 @@ onBeforeUnmount(() => {
               </template>
               <HomeNotesCard :ref="el => { notesCard = el as typeof notesCard }" v-model:open="notesOpen" :notes="notes" @saved="noteSaved" />
             </template>
-            <NewsCard v-else-if="card === 'soup' && news" :today="news" :building="newsBuilding" @setup="newsSetupOpen = true" @open="newsReader = true" />
+            <NewsCard v-else-if="card === 'soup' && news" :today="news" :building="newsBuilding" @setup="newsChangeOrder()" @open="newsReader = true" />
             <template v-else-if="card === 'people'"><template v-if="peopleCard.state === 'people'"><button v-for="person in peopleCard.people" :key="person.id" type="button" class="home-person" @click="openPersonId = person.id"><PersonAvatar :contact="person" :size="40" /><strong>{{ firstName(person.name) }}</strong><span class="home-muted home-person__since">{{ formatSinceShort(person.lastInTouchAt) || 'Not yet' }}</span></button></template><p v-else class="home-muted">All caught up.</p></template>
           </div>
         </article>
@@ -747,9 +750,9 @@ onBeforeUnmount(() => {
     </AppDialog>
     <CustomCardAbout :record="aboutCard" :working="aboutWorking" @close="aboutCardId = null" @rollback="rollbackCard" @remove="removeCard" @change="aboutCard && changeWithME3(aboutCard)" />
     <PersonSheet :contact="openPerson" @close="openPersonId = null" />
-    <NewsReader v-if="newsReader && newsPaper && news" :paper="newsPaper" :next-time="news.nextTime" @close="newsReader = false" @done="newsDone" @settings="newsSettingsOpen = true" @rate="newsRate" @ask="newsAsk" />
+    <NewsReader v-if="newsReader && newsPaper && news" :paper="newsPaper" :next-time="news.nextTime" @close="newsReader = false" @done="newsDone" @settings="newsSettingsOpen = true" @rate="newsRate" @ask="newsAsk" @order="newsChangeOrder" />
     <NewsSettingsSheet :open="newsSettingsOpen" @close="newsSettingsOpen = false" @order="newsChangeOrder" />
-    <NewsSetupSheet v-if="newsSetupOpen" @close="newsSetupClosed" @finished="newsSetupFinished" />
+    <NewsSetupSheet v-if="newsSetupOpen" :start="newsSetupStart" @close="newsSetupClosed" @finished="newsSetupFinished" />
   </div>
 </template>
 
@@ -784,10 +787,6 @@ onBeforeUnmount(() => {
 .home-card--landing { animation: home-news-land .7s cubic-bezier(.2, 1.4, .4, 1) both; }
 @keyframes home-news-land { 0% { transform: translateY(-50px) rotate(-4deg); opacity: 0; } 60% { transform: translateY(4px) rotate(.6deg); opacity: 1; } 100% { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .home-card--landing { animation: none; } }
-.home-card--line .home-card__header { flex-wrap: nowrap; padding-bottom: 10px; }
-.home-card--line .home-card__detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.home-card--line .home-card__controls > button { width: 40px; min-width: 40px; }
-.home-card--line .home-card__body { display: none; }
 .home-card__menu button.home-menu-two { height: auto; padding-top: 8px; padding-bottom: 8px; }
 .home-menu-two span { display: flex; flex-direction: column; line-height: 1.25; }
 .home-menu-two small { font-size: 12px; font-weight: 400; color: var(--ui-text-muted); }

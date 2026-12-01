@@ -4,6 +4,7 @@ import Button from "../Button.vue";
 import UiIcon from "../UiIcon.vue";
 import NewsPhoto from "./NewsPhoto.vue";
 import NewsStoryRow from "./NewsStoryRow.vue";
+import type { NewsSetupStep } from "../../utils/news-setup";
 import { NEWS_PAGE_TITLES, newsBillLines, newsDate, newsEventWhen, newsEmbedUrl, newsFeelingTag, newsLength, newsPageKinds, newsSharedLine, type NewsPaper, type NewsRating, type NewsStory } from "../../utils/news";
 
 // The paper, opened (me3-6ptk.5): a handful of pages you flick through, with a page turn. Swipe,
@@ -12,7 +13,7 @@ import { NEWS_PAGE_TITLES, newsBillLines, newsDate, newsEventWhen, newsEmbedUrl,
 // say how it was. Anywhere on a story opens it at its source; a video plays here only after a tap,
 // in a player over the whole screen so the rest of the page doesn't distract.
 const props = defineProps<{ paper: NewsPaper; nextTime: string }>();
-const emit = defineEmits<{ close: []; done: []; settings: []; rate: [rating: NewsRating]; ask: [prompt: string] }>();
+const emit = defineEmits<{ close: []; done: []; settings: []; rate: [rating: NewsRating]; ask: [prompt: string]; order: [step: NewsSetupStep] }>();
 
 const kinds = computed(() => newsPageKinds(props.paper));
 const index = ref(0);
@@ -91,15 +92,6 @@ const title = computed(() => {
   if (kind.value === "end" || (kind.value === "front" && index.value === 0)) return "News";
   return kind.value === "near" ? props.paper.pages.near?.city || NEWS_PAGE_TITLES.near : NEWS_PAGE_TITLES[kind.value];
 });
-const subtitle = computed(() => {
-  const pages = props.paper.pages;
-  if (index.value === 0) return `${newsDate(props.paper.dateKey, "long")} · Ready at ${props.paper.time}`;
-  if (kind.value === "front") return "";
-  if (kind.value === "work") return pages.work?.topics.join(" · ") || "";
-  if (kind.value === "topics") return pages.topics?.stories.map(story => story.tag).filter(Boolean).join(" · ") || "";
-  if (kind.value === "near") return pages.near?.weather ? "Weather and what’s on near you" : "What’s on near you";
-  return "";
-});
 // "How did it taste?" The answers are the paper's existing rating, so it still steers tomorrow's.
 const ratings: Array<{ id: NewsRating; emoji: string; label: string }> = [{ id: "fire", emoji: "😋", label: "Delicious" }, { id: "ok", emoji: "🙂", label: "Fine" }, { id: "sleepy", emoji: "😕", label: "Not for me" }];
 // Today's bowl as the kitchen's bill, to match the order receipt from setup (me3-6ptk.25).
@@ -107,10 +99,11 @@ const bill = computed(() => props.paper.bowl ? newsBillLines(props.paper.bowl, p
 const billHead = computed(() => `Table for one · ${newsDate(props.paper.dateKey, "short")} · ${props.paper.time}`);
 const near = computed(() => props.paper.pages.near);
 const whatsOn = computed(() => (near.value?.whatsOn || []).map(story => ({ story, when: story.event ? newsEventWhen(story.event.startsAt) : null })));
-const endLine = computed(() => {
-  const { stories, videos } = props.paper.counts;
-  return `${stories} ${stories === 1 ? "story" : "stories"}${videos === 1 ? " and a video" : videos > 1 ? ` and ${videos} videos` : ""}. Tomorrow’s will be ready at ${props.nextTime}.`;
-});
+// "Change your order" (me3-6ptk.26): straight to the step of setup the owner wants to change.
+const orderOpen = ref(false);
+const orderSteps: Array<{ step: NewsSetupStep; label: string }> = [{ step: "base", label: "Feelings" }, { step: "sauce", label: "Sauce" }, { step: "follow", label: "Who you follow" }];
+/** The episode whose summary is open on the Picture House, by story id. */
+const about = ref<string | null>(null);
 </script>
 
 <template>
@@ -119,7 +112,7 @@ const endLine = computed(() => {
       <div class="news-reader__sheet">
         <div class="news-reader__top">
           <button type="button" aria-label="News settings" @click="emit('settings')"><UiIcon name="Ellipsis" :size="20" /></button>
-          <h2 class="news-reader__title">{{ title }}<small v-if="subtitle">{{ subtitle }}</small></h2>
+          <h2 class="news-reader__title">{{ title }}</h2>
           <button ref="closeEl" type="button" aria-label="Close" @click="emit('close')"><UiIcon name="X" :size="20" /></button>
         </div>
         <div :key="index" ref="pageEl" class="news-pg" :class="direction ? `news-pg--${direction}` : ''" :aria-label="NEWS_PAGE_TITLES[kind]">
@@ -152,11 +145,13 @@ const endLine = computed(() => {
             <template v-for="item in listens" :key="item.story.id">
               <!-- With its own audio file an episode plays here; otherwise it opens at its source. -->
               <div v-if="item.story.audioUrl" class="news-box news-listen-box" :class="{ 'news-listen-box--strip': item.strip }">
-                <button type="button" class="news-listen" :aria-label="`Listen to ${item.story.headline}`" :aria-expanded="listening === item.story.id" @click="listen(item.story.id)">
+                <!-- The card opens what the episode is about and its page; ▶ plays it here (me3-6ptk.26). -->
+                <div class="news-listen">
                   <UiIcon name="Headphones" :size="item.strip ? 20 : 24" />
-                  <span class="news-listen__text"><span class="news-serif news-listen__ti">{{ item.story.headline }}</span><span class="news-src">{{ [item.story.source, newsLength(item.story)].filter(Boolean).join(' · ') }}</span></span>
-                  <span v-if="listening !== item.story.id" class="news-listen__go" aria-hidden="true"><UiIcon name="Play" :size="16" /></span>
-                </button>
+                  <button type="button" class="news-listen__text" :aria-expanded="about === item.story.id" @click="about = about === item.story.id ? null : item.story.id"><span class="news-serif news-listen__ti">{{ item.story.headline }}</span><span class="news-src">{{ [item.story.source, newsLength(item.story)].filter(Boolean).join(' · ') }}</span></button>
+                  <button v-if="listening !== item.story.id" type="button" class="news-listen__go" :aria-label="`Listen to ${item.story.headline}`" @click="listen(item.story.id)"><UiIcon name="Play" :size="16" /></button>
+                </div>
+                <div v-if="about === item.story.id" class="news-listen__about"><span v-if="item.story.summary">{{ item.story.summary }}</span><a :href="item.story.url" target="_blank" rel="noopener noreferrer">Episode page ↗</a></div>
                 <audio v-if="listening === item.story.id" class="news-listen__audio" :src="item.story.audioUrl" controls autoplay preload="none" />
               </div>
               <a v-else class="news-box news-listen" :class="{ 'news-listen-box--strip': item.strip }" :href="item.story.url" target="_blank" rel="noopener noreferrer" :aria-label="`Listen to ${item.story.headline}`">
@@ -205,7 +200,6 @@ const endLine = computed(() => {
           <div v-else class="news-end">
             <span class="news-end__big" aria-hidden="true">🗞️</span>
             <span class="news-serif news-end__ti">That’s your news.</span>
-            <span class="news-dek news-end__dek">{{ endLine }}</span>
             <div v-if="bill.length" class="news-bill" role="group" aria-label="What’s in today’s bowl">
               <h3 class="news-bill__h">ME3 Kitchen<small>{{ billHead }}</small></h3>
               <hr>
@@ -216,13 +210,16 @@ const endLine = computed(() => {
               <hr>
               <p class="news-bill__thanks">Thank you, come again</p>
             </div>
+            <!-- One line to change what comes tomorrow; after "Not for me" it asks. -->
+            <button type="button" class="news-order" :aria-expanded="orderOpen" @click="orderOpen = !orderOpen">🧾 {{ paper.rating === 'sleepy' ? 'Change your order?' : 'Change your order' }}</button>
+            <div v-if="orderOpen" class="news-order__steps"><button v-for="choice in orderSteps" :key="choice.step" type="button" @click="emit('order', choice.step)">{{ choice.label }}</button></div>
             <span class="news-src news-end__ask">How did it taste?</span>
             <div class="news-rate">
               <button v-for="rating in ratings" :key="rating.id" type="button" :class="{ 'is-on': paper.rating === rating.id }" :aria-pressed="paper.rating === rating.id" @click="emit('rate', rating.id)"><span aria-hidden="true">{{ rating.emoji }}</span>{{ rating.label }}</button>
             </div>
             <Button color="neutral" shape="pill" class="news-end__done" @click="emit('done')">Done</Button>
             <span class="news-src">Ask ME3 “more about …” any time.</span>
-            <span class="news-src news-soupfoot">Cooked by ME3 from <b>The Human Soup</b>, made by real people.</span>
+            <span class="news-src news-soupfoot">Cooked by ME3 from <a href="https://thehumansoup.ai" target="_blank" rel="noopener noreferrer">The Human Soup</a>, made by real people.</span>
           </div>
         </div>
         <button v-if="index > 0" type="button" class="news-edge news-edge--l" aria-label="Previous page" tabindex="-1" @click="go(index - 1)" />
@@ -245,11 +242,10 @@ const endLine = computed(() => {
 <style scoped>
 .news-reader { position: fixed; inset: 0; z-index: 1200; display: flex; justify-content: center; background: var(--ui-bg); color: var(--ui-text); }
 .news-reader__sheet { position: relative; display: flex; flex-direction: column; width: min(620px, 100%); height: 100%; perspective: 1400px; overflow: hidden; }
-.news-reader__top { flex: none; display: flex; align-items: flex-start; gap: 4px; margin: 0 20px; padding: calc(8px + env(safe-area-inset-top, 0px)) 0 8px; box-shadow: inset 0 -2px 0 var(--ui-text); }
+.news-reader__top { flex: none; display: flex; align-items: center; gap: 4px; margin: 0 20px; padding: calc(8px + env(safe-area-inset-top, 0px)) 0 8px; box-shadow: inset 0 -2px 0 var(--ui-text); }
 .news-reader__top button:first-child { margin-left: -10px; }
 .news-reader__top button:last-child { margin-right: -10px; }
-.news-reader__title { flex: 1; min-width: 0; margin: 0; text-align: center; font-family: ui-serif, 'New York', Georgia, serif; font-size: 22px; font-weight: 800; letter-spacing: -.015em; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 8px; }
-.news-reader__title small { display: block; margin-top: 6px; font-family: -apple-system, system-ui, sans-serif; font-size: 12px; font-weight: 400; letter-spacing: 0; color: var(--ui-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.news-reader__title { flex: 1; min-width: 0; margin: 0; text-align: center; font-family: ui-serif, 'New York', Georgia, serif; font-size: 22px; font-weight: 800; letter-spacing: -.015em; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .news-reader__top button { flex: none; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--ui-text); cursor: pointer; }
 .news-reader__top button:hover { background: var(--ui-surface-muted); }
 .news-pg { flex: 1; overflow-y: auto; padding: 14px 20px 84px; transform-origin: left center; backface-visibility: hidden; background: var(--ui-bg); }
@@ -306,7 +302,7 @@ const endLine = computed(() => {
 .news-listen-box { display: flex; flex-direction: column; gap: 10px; }
 button.news-listen { width: 100%; padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .news-listen__audio { width: 100%; height: 40px; }
-.news-listen:hover { background: var(--ui-surface-muted); }
+a.news-listen:hover { background: var(--ui-surface-muted); }
 .news-listen__text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .news-listen__ti { font-size: 16px; font-weight: 700; }
 .news-listen__go { display: flex; align-items: center; justify-content: center; flex: none; width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--ui-surface); color: var(--ui-text); }
@@ -324,7 +320,6 @@ button.news-listen { width: 100%; padding: 0; border: 0; background: none; font:
 .news-end { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 30px; text-align: center; }
 .news-end__big { font-size: 48px; line-height: 1; }
 .news-end__ti { font-size: 30px; font-weight: 800; line-height: 1.1; }
-.news-end__dek { max-width: 280px; }
 .news-end__ask { margin-top: 10px; }
 .news-rate { display: flex; gap: 8px; align-self: stretch; }
 .news-rate button { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px; border: 0; border-radius: 14px; background: var(--ui-surface-muted); color: var(--ui-text); font: inherit; font-size: 13px; cursor: pointer; }
@@ -363,6 +358,16 @@ button.news-listen { width: 100%; padding: 0; border: 0; background: none; font:
 .news-listen-box--strip { margin-top: 8px; }
 .news-listen-box--strip .news-listen__ti { font-size: 14.5px; }
 .news-soupfoot { margin-top: 14px; }
+.news-soupfoot a { color: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.news-order { align-self: stretch; margin-top: 12px; padding: 11px; border: 1.5px solid var(--ui-text); border-radius: 12px; background: none; color: var(--ui-text); font: inherit; font-weight: 650; cursor: pointer; }
+.news-order:hover { background: var(--ui-surface-muted); }
+.news-order__steps { display: flex; gap: 8px; align-self: stretch; }
+.news-order__steps button { flex: 1; padding: 9px 6px; border: 0; border-radius: 999px; background: var(--ui-surface-muted); color: var(--ui-text); font: inherit; font-size: 14px; cursor: pointer; }
+.news-listen__about { display: flex; flex-direction: column; gap: 6px; padding-top: 10px; box-shadow: inset 0 1px 0 var(--ui-border); font-size: 14px; line-height: 1.4; color: var(--ui-text-muted); }
+.news-listen__about span { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.news-listen__about a { color: var(--ui-text); font-weight: 650; }
+button.news-listen__text { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button.news-listen__go { border: 0; cursor: pointer; }
 .news-rate button.is-on { box-shadow: inset 0 0 0 2px var(--ui-text); }
 .news-end__done { align-self: stretch; margin-top: 18px; }
 </style>

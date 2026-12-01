@@ -21,6 +21,9 @@ export function useNewsFollow() {
   const youtubeBusy = ref(false);
   const youtubeNote = ref("");
   const youtubeChannels = ref<NewsYouTubeChannel[] | null>(null);
+  /** The list from the owner's last import, kept on their install, so Google is only asked once (me3-6ptk.26). */
+  const savedYouTube = ref<NewsYouTubeChannel[] | null>(null);
+  function openSavedYouTube() { if (savedYouTube.value?.length) youtubeChannels.value = savedYouTube.value; }
   const room = computed(() => Math.max(0, MAX_NEWS_FOLLOWS - follows.value.length));
   let signIn = 0;
 
@@ -101,6 +104,7 @@ export function useNewsFollow() {
       const channels = (await api.post<{ channels: NewsYouTubeChannel[] }>("/news/follow/youtube/collect", { state: start.state, handoff: result.handoff })).channels || [];
       if (!channels.length) { youtubeNote.value = youtubeMessage("youtube_no_subscriptions"); return; }
       youtubeChannels.value = channels;
+      savedYouTube.value = channels;
     } catch (error) {
       if (!popup.closed) popup.close();
       if (attempt === signIn) youtubeNote.value = error instanceof Error && error.message ? error.message : "YouTube didn’t connect. Try again.";
@@ -121,5 +125,5 @@ export function useNewsFollow() {
     } finally { youtubeBusy.value = false; }
   }
 
-  return { list, follows, loading, failed, room, ownBusy, ownNote, youtubeBusy, youtubeNote, youtubeChannels, load, toggle, addOwn, connectYouTube, addYouTube };
+  return { list, follows, loading, failed, room, ownBusy, ownNote, youtubeBusy, youtubeNote, youtubeChannels, savedYouTube, openSavedYouTube, load, toggle, addOwn, connectYouTube, addYouTube };
 }

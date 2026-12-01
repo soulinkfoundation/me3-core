@@ -19,7 +19,7 @@ const { settings, load, patch, toggle, addTopic } = useNewsSettings();
 // which then asks for a time.
 const following = ref(false);
 const follow = useNewsFollow();
-function lookGood() { following.value = true; void follow.load(readFollowPicks(settings.value?.follows)); }
+function lookGood() { following.value = true; follow.savedYouTube.value = settings.value?.youtube?.channels.length ? settings.value.youtube.channels : null; void follow.load(readFollowPicks(settings.value?.follows)); }
 async function followDone() {
   if (await patch({ follows: follow.follows.value })) emit("say", follow.follows.value.length ? "That's who I follow" : "Skip that for now");
 }

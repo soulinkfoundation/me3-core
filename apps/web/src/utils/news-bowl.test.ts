@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { newsBillLines, newsEventWhen, newsFeelingTag, newsPageKinds, type NewsBowl, type NewsPaper } from "./news";
+import { newsBillLines, newsCardItems, newsCardPlace, newsEventWhen, newsFeelingTag, newsPageKinds, type NewsBowl, type NewsPaper } from "./news";
 
 const bowl: NewsBowl = {
   sources: 212, voices: 3, fromVoices: 2, base: ["hopeful", "know"], bigStories: true, sauce: ["Coaching", "Yoga"], fromSauce: 4,
@@ -44,5 +44,22 @@ describe("what's on date block", () => {
     expect(newsEventWhen("2026-11-30T20:00:00Z", now, "Europe/Dublin")).toEqual({ day: "Tonight", big: "20:00" });
     expect(newsEventWhen("2026-12-05T11:00:00Z", now, "Europe/Dublin")).toEqual({ day: "Sat", big: "5" });
     expect(newsEventWhen("soon", now)).toBeNull();
+  });
+});
+
+describe("the Home card (me3-6ptk.26)", () => {
+  const story = (id: string, medium: "read" | "watch" = "read") => ({ id, headline: id, summary: "", url: `https://example.com/${id}`, source: "S", medium });
+  const paper = { pages: {
+    order: ["near", "media", "work", "front"] as Array<"near" | "media" | "work" | "front">,
+    front: { lead: story("world"), briefs: [] }, work: { topics: [], stories: [story("work")] }, topics: null,
+    media: { video: story("reel", "watch"), listen: null },
+    near: { city: "Limerick", weather: { emoji: "🌧️", temp: "14°", text: "Drizzle" }, local: story("local"), good: null },
+  } };
+  it("takes one story from each of the first pages, in the paper's order", () => {
+    expect(newsCardItems(paper).map(item => item.id)).toEqual(["local", "reel", "work"]);
+  });
+  it("puts the town and the weather in the header", () => {
+    expect(newsCardPlace(paper)).toBe("Limerick · 🌧️ 14°");
+    expect(newsCardPlace({ pages: { ...paper.pages, near: null } })).toBe("");
   });
 });

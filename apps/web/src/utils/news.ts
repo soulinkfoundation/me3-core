@@ -93,6 +93,8 @@ export type NewsSettings = {
   notify: boolean;
   /** Voices the owner follows (me3-6ptk.10). Older installs leave it out. */
   follows?: NewsFollowPick[];
+  /** The owner's YouTube subscriptions from their last import, kept on their install (me3-6ptk.26). */
+  youtube?: { channels: Array<{ id: string; title: string; image: string | null }>; importedAt: string } | null;
 };
 export type NewsPaperAction = "read" | "hide" | "unhide" | "rate";
 
@@ -109,6 +111,37 @@ export function newsPageKinds(paper: Pick<NewsPaper, "pages">): NewsPageKind[] {
   const sent = (pages.order || []).filter((kind, index, all) => kind in NEWS_PAGE_TITLES && kind !== ("end" as NewsPageKind) && all.indexOf(kind) === index && has(kind));
   const order = sent.length ? sent : (["front", "work", "media", "topics", "near"] as const).filter(has);
   return [...order, "end"];
+}
+
+/**
+ * The Home card (me3-6ptk.26, card A): one story from each of the first pages, in the paper's own
+ * order (Near you's local story, the Picture House's first video, then the first story of the rest).
+ */
+export function newsCardItems(paper: Pick<NewsPaper, "pages">, count = 3): NewsStory[] {
+  const { pages } = paper;
+  const first: Record<Exclude<NewsPageKind, "end">, () => NewsStory | null | undefined> = {
+    near: () => pages.near?.local ?? pages.near?.good,
+    media: () => pages.media?.video ?? pages.media?.listen,
+    work: () => pages.work?.stories[0],
+    topics: () => pages.topics?.stories[0],
+    front: () => pages.front.lead,
+  };
+  const items: NewsStory[] = [];
+  for (const kind of newsPageKinds(paper)) {
+    if (kind === "end") continue;
+    const story = first[kind]();
+    if (story && !items.some(item => item.id === story.id)) items.push(story);
+    if (items.length >= count) break;
+  }
+  return items;
+}
+
+/** "Limerick · 🌧️ 14°" for the Home card's header, or just the town, or nothing. */
+export function newsCardPlace(paper: Pick<NewsPaper, "pages">): string {
+  const near = paper.pages.near;
+  if (!near) return "";
+  const weather = near.weather ? `${near.weather.emoji} ${near.weather.temp}` : "";
+  return [near.city, weather].filter(Boolean).join(" · ");
 }
 
 /** "Tonight", "Sat" or "Sun" above the time or the day of the month, for a date block on What's on. */
