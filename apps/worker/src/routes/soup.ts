@@ -2,7 +2,7 @@ import { getNewsFollowList, resolveNewsSources } from "../news-follow";
 import { NEWS_YOUTUBE_CALLBACK_PATH, collectNewsYouTube, newsYouTubeReturnPage, startNewsYouTube } from "../news-youtube";
 import { JournalInputError } from "../journal";
 import { actOnNewsPaper, buildNewsNow, getNewsPaper, getNewsToday } from "../news-paper";
-import { getNewsSettings, updateNewsSettings } from "../news-settings";
+import { getNewsSettings, saveNewsYouTube, updateNewsSettings } from "../news-settings";
 import { suggestNewsTopics } from "../news-suggest";
 import { isCorePluginEnabled } from "../plugins";
 import { actOnSoupServing, getSoupServing } from "../soup-servings";
@@ -58,7 +58,13 @@ export function registerSoupRoutes(app: AppHono, deps: OwnerRouteDeps) {
   app.post("/api/news/follow/resolve", c => run(c, async () => { await owner(c); return resolveNewsSources(c.env, await body(c)); }));
   // Connect YouTube (me3-6ptk.11): a one-off read of the owner's subscriptions through ME3 Cloud.
   app.post("/api/news/follow/youtube/start", c => run(c, async () => { await owner(c); return startNewsYouTube(c.env, c.req.url, await body(c)); }));
-  app.post("/api/news/follow/youtube/collect", c => run(c, async () => { await owner(c); return collectNewsYouTube(c.env, await body(c)); }));
+  // The list is kept on the owner's install (me3-6ptk.26), so the follow sheet has it next time.
+  app.post("/api/news/follow/youtube/collect", c => run(c, async () => {
+    const ownerId = await owner(c);
+    const { channels } = await collectNewsYouTube(c.env, await body(c));
+    const youtube = await saveNewsYouTube(c.env, ownerId, channels);
+    return { channels, importedAt: youtube.importedAt };
+  }));
   // Build today's paper now: after setup, when News is added back to Home, and for local testing.
   app.post("/api/news/build", c => run(c, async () => {
     const input = await body(c);

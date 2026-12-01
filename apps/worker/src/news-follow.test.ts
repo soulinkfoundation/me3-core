@@ -36,6 +36,18 @@ describe("who to follow", () => {
     expect(describeNewsSettings({ taste, setUp: false, setUpAt: null, projects: [] }).follows).toHaveLength(1);
     expect(readNewsPrefs({})?.follows).toEqual([]);
   });
+
+  it("keeps the owner's YouTube list on their install, ids, names and pictures only (me3-6ptk.26)", () => {
+    const id = "UC" + "a".repeat(22);
+    const prefs = readNewsPrefs({ youtube: { importedAt: "2026-12-01T10:00:00Z", channels: [
+      { id, title: "  Fireship ", image: "https://yt3.example/f.jpg", email: "never@kept" },
+      { id, title: "Twice" }, { id: "nope", title: "Bad" }, { id: "UC" + "b".repeat(22), title: "Sadhguru", image: "http://plain" },
+    ] } })!;
+    expect(prefs.youtube).toEqual({ importedAt: "2026-12-01T10:00:00.000Z", channels: [{ id, title: "Fireship", image: "https://yt3.example/f.jpg" }, { id: "UC" + "b".repeat(22), title: "Sadhguru", image: null }] });
+    expect(readNewsPrefs({ youtube: { channels: [] } })?.youtube).toBeNull();
+    expect(describeNewsSettings({ taste: { ...emptySoupTaste(), news: prefs }, setUp: false, setUpAt: null, projects: [] }).youtube?.channels).toHaveLength(2);
+    expect(describeNewsSettings({ taste: emptySoupTaste(), setUp: false, setUpAt: null, projects: [] }).youtube).toBeNull();
+  });
 });
 
 describe("follows in the paper", () => {

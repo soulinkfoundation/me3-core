@@ -73,11 +73,34 @@ export type NewsPrefs = {
   occupation: string | null;
   /** Voices the owner follows, picked from Soup's "who to follow" list during News setup. */
   follows: NewsFollow[];
+  /**
+   * The owner's YouTube subscriptions from their last "Bring in your YouTube" (me3-6ptk.26): channel
+   * ids, names and pictures only, kept on their own install so they never have to connect Google again.
+   */
+  youtube?: NewsYouTubeList | null;
   /** When the owner confirmed their News setup. A Soup setup alone leaves this null. */
   setUpAt: string | null;
   /** When the owner last changed what goes in the paper (topics, base, place, follows). A paper built before this is out of date. */
   orderedAt: string | null;
 };
+export type NewsYouTubeList = { channels: Array<{ id: string; title: string; image: string | null }>; importedAt: string };
+export const MAX_NEWS_YOUTUBE_CHANNELS = 500;
+export function readNewsYouTubeList(raw: unknown): NewsYouTubeList | null {
+  if (!isRecord(raw) || !Array.isArray(raw.channels) || typeof raw.importedAt !== "string" || Number.isNaN(Date.parse(raw.importedAt))) return null;
+  const seen = new Set<string>();
+  const channels: NewsYouTubeList["channels"] = [];
+  for (const entry of raw.channels) {
+    if (!isRecord(entry)) continue;
+    const id = typeof entry.id === "string" ? entry.id.trim() : "";
+    const title = typeof entry.title === "string" ? entry.title.trim().slice(0, 120) : "";
+    if (!/^UC[\w-]{22}$/.test(id) || !title || seen.has(id)) continue;
+    seen.add(id);
+    channels.push({ id, title, image: typeof entry.image === "string" && entry.image.startsWith("https://") ? entry.image.slice(0, 500) : null });
+    if (channels.length >= MAX_NEWS_YOUTUBE_CHANNELS) break;
+  }
+  return { channels, importedAt: new Date(raw.importedAt).toISOString() };
+}
+
 /** One voice the owner follows: a person, show or publication from Soup's trusted lists. */
 export type NewsFollow = { id: string; name: string; medium: "read" | "listen" | "watch"; feed: string; image: string | null };
 export const MAX_NEWS_FOLLOWS = 30;
@@ -153,6 +176,7 @@ export function readNewsPrefs(raw: unknown): NewsPrefs | null {
     bigStories: raw.bigStories !== false,
     occupation: typeof raw.occupation === "string" && raw.occupation.trim() ? raw.occupation.replace(/\s+/g, " ").trim().slice(0, 80) : null,
     follows: readNewsFollows(raw.follows),
+    youtube: readNewsYouTubeList(raw.youtube),
   };
 }
 

@@ -1,8 +1,9 @@
 // "Connect YouTube" in News setup (me3-6ptk.11). A one-off import of the channels the owner
 // subscribes to, through ME3 Cloud's verified YouTube client: Cloud asks Google only to view the
-// account, reads the subscriptions, revokes the token and hands back the channel list once. Core keeps
-// nothing: the app shows the list, the owner picks, and only the picked channels are resolved by Soup
-// and saved as follows. Self-hosted installs without ME3 Cloud get a plain message instead.
+// account, reads the subscriptions, revokes the token and hands back the channel list once. Cloud keeps
+// nothing. The owner's own install keeps the list (ids, names and pictures, me3-6ptk.26) so the follow
+// sheet has it next time; only the picked channels are resolved by Soup and saved as follows.
+// Self-hosted installs without ME3 Cloud get a plain message instead.
 //
 // The app holds the state from start and checks it on the way back, so a list only lands in the setup
 // sheet that asked for it.

@@ -10,7 +10,7 @@ import { ownerMeJson, townToTry } from "./news-place";
 import { cleanCityName, geocodeCity, type NewsPlace } from "./news-weather";
 import { setSiteTrade } from "./site-starter";
 import { cleanSoupTopic } from "./soup-client";
-import { DEFAULT_NEWS_BASE, MAX_TOPICS_PER_LANE, NEWS_DEFAULT_TIME, readNewsBase, type NewsFeeling, earnSoupHomeCard, getSoupTaste, snapNewsTime, type NewsPrefs, readNewsFollows, type NewsFollow, type SoupTaste, type SoupTasteState, type SoupWorkTopic } from "./soup-taste";
+import { DEFAULT_NEWS_BASE, MAX_TOPICS_PER_LANE, NEWS_DEFAULT_TIME, readNewsBase, type NewsFeeling, earnSoupHomeCard, getSoupTaste, snapNewsTime, type NewsPrefs, readNewsFollows, readNewsYouTubeList, type NewsFollow, type NewsYouTubeList, type SoupTaste, type SoupTasteState, type SoupWorkTopic } from "./soup-taste";
 import { isRecord } from "./workspace-input";
 import type { Env } from "./types";
 
@@ -29,6 +29,8 @@ export type NewsSettings = {
   base: NewsFeeling[];
   bigStories: boolean;
   follows: NewsFollow[];
+  /** The owner's YouTube subscriptions from their last import, or null (me3-6ptk.26). */
+  youtube: NewsYouTubeList | null;
 };
 
 /** A chip from the owner or the agent: a plain label, on or off, and for work topics the project it follows. */
@@ -75,7 +77,22 @@ export function describeNewsSettings(state: SoupTasteState): NewsSettings {
     city: prefs.city, country: prefs.country, time: prefs.time, weekendOffsetMinutes: prefs.weekendOffsetMinutes, notify: prefs.notify,
     base: prefs.base, bigStories: prefs.bigStories,
     follows: prefs.follows,
+    youtube: prefs.youtube ?? null,
   };
+}
+
+/**
+ * Keeps the channel list from "Bring in your YouTube" on the owner's own install (me3-6ptk.26), so the
+ * follow sheet shows it next time without signing in to Google again. A new import replaces it.
+ */
+export async function saveNewsYouTube(env: Env, userId: string, channels: NewsYouTubeList["channels"], now = new Date()): Promise<NewsYouTubeList> {
+  const [current, clock] = await Promise.all([getSoupTaste(env, userId), ownerClock(env, userId)]);
+  const youtube = readNewsYouTubeList({ channels, importedAt: now.toISOString() })!;
+  const next: SoupTaste = { ...current.taste, news: { ...(current.taste.news || defaultNewsPrefs(clock.briefingTime)), youtube } };
+  await env.DB.prepare(`INSERT INTO soup_taste(user_id, taste_json, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET taste_json = excluded.taste_json, updated_at = excluded.updated_at`)
+    .bind(userId, JSON.stringify(next), now.toISOString()).run();
+  return youtube;
 }
 
 export function readTopicInputs(value: unknown, label: string): NewsTopicInput[] {
