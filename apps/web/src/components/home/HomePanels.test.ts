@@ -106,10 +106,12 @@ describe("Home Today card", () => {
     expect(today().textContent).toContain("Nothing scheduled");
     expect(today().textContent).not.toContain("Connect a calendar");
   });
-  it("leaves connecting a calendar to Settings when none is connected", async () => {
+  it("offers Connect your calendar, opening Calendar's connect dialog, when none is connected", async () => {
     render(); await flushPromises();
-    expect(today().textContent).toContain("No events yet");
-    expect(today().textContent).not.toContain("Connect a calendar");
+    const connect = today().querySelector('[data-testid="home-connect-calendar"]');
+    expect(connect?.textContent).toContain("Connect your calendar");
+    expect(connect?.getAttribute("to")).toBe("/calendar?connect=1");
+    expect(today().textContent).not.toContain("Nothing scheduled");
   });
   it("fades finished events and points to tomorrow once the day's schedule is over", async () => {
     const start = new Date(); start.setHours(0, 30, 0, 0); const end = new Date(start.getTime() + 15 * 60_000);

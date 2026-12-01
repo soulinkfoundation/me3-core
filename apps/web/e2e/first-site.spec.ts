@@ -30,11 +30,12 @@ type State = { bio: string; dismissed: boolean; approvals: Approval[]; sent: str
 
 const sse = (events: Array<[string, unknown]>) => events.map(([event, data]) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`).join("");
 
-// Core's tour, ticked from the Home layout the page saved (chat-tour.ts does the same from the database).
+// Core's tour (chat-tour.ts): opening Home is the first step, so Core sends it done; the email step ticks from the
+// Home layout the page saved.
 function tourOf(state: State) {
   const pinned = state.layout?.pinned ?? []; const hidden = state.layout?.hidden ?? ["inbox"];
   return { steps: [
-    { id: "home", emoji: "🏠", title: "Home", body: "Home shows your day.", screen: "home", intro: null, targets: [{ id: "home_tab", hint: "Tap Home at the top." }, { id: "add_to_home", hint: "Now tap Add to Home and pick any card." }], task: null, done: pinned.length > 0 },
+    { id: "home", emoji: "🏠", title: "Home", body: "Home shows your day.", screen: "home", intro: null, targets: [{ id: "home_tab", hint: "Tap Home at the top." }], task: null, done: true },
     { id: "email", emoji: "✉️", title: "ME3's own email", body: "I have my own email address.", screen: "home", intro: null, targets: [{ id: "home_tab", hint: "Go to Home." }, { id: "add_to_home", hint: "Tap Add to Home." }, { id: "add_inbox", hint: "Pick Inbox." }], task: null, done: pinned.includes("inbox") && !hidden.includes("inbox") },
     { id: "website", emoji: "🌐", title: "Your website", body: "Tell me about your work and I'll make a first draft.", screen: "chat", intro: null, targets: [], task: { kind: "site_ask", label: "Make my website" }, done: false }],
   progress: state.tour };
@@ -158,13 +159,16 @@ test("first landing goes from the Build your website card to a published site an
   await expect.poll(() => state.sent[1]).toBe(`Show me how an assistant finds me: search the ME3 network for "sports massage Bristol", include my own listing, and show me what they'd see.`);
   await expect(live).toHaveCount(0);
   const rows = page.getByTestId("people-results");
-  await expect(rows.getByRole("listitem")).toHaveCount(2);
-  await expect(rows.getByRole("listitem").first()).toContainText("Maya Okafor");
-  await expect(rows.getByRole("listitem").first().locator("small")).toHaveText("You");
-  await expect(rows.getByRole("listitem").nth(1)).toContainText(/Free .+ 10:00 · 20-min call/);
+  // One card per person; each card lists what they offer underneath.
+  const cards = rows.locator("> li");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText("Maya Okafor");
+  await expect(cards.first().locator("small")).toHaveText("You");
+  await expect(cards.nth(1)).toContainText(/Free .+ 10:00 · 20-min call/);
+  await expect(cards.nth(1).getByRole("list", { name: "What Kieran (stand-in) offers" }).getByRole("listitem")).toHaveText([/^Free 20-minute call/]);
   await rows.screenshot({ path: testInfo.outputPath("people-cards.png") });
   await expect(rows).not.toContainText("**");
-  await rows.getByRole("listitem").nth(1).getByRole("button", { name: "Book" }).click();
+  await cards.nth(1).getByRole("button", { name: "Book" }).click();
   await expect.poll(() => state.sent[2]).toBe("Book the Free 20-minute call with Kieran (stand-in) for me.");
 
   const call = page.getByTestId("free-call-card");
@@ -209,32 +213,36 @@ test("Show me around stays over the app while the owner does each step, keeps it
   const tour = page.getByTestId("app-tour");
   await expect(tour.getByRole("heading", { name: "Home" })).toBeVisible();
   await expect(tour).toContainText("1 of 3");
-  // One thing to do: no Next until the owner has done the step.
-  await expect(tour.getByTestId("tour-next")).toHaveCount(0);
-  // The card points at what to tap, and moves on as the owner does it: the Home tab, then + Add to Home.
+  // The tour only shows where things are: Next is on every card, so the owner never has to do the step.
+  await expect(tour.getByTestId("tour-next")).toHaveText("Next");
+  // The card points at the Home tab. Opening Home is the whole step: the card stays by the tab and nothing pulses.
   await expect(tour).toHaveAttribute("data-target", "home_tab");
   await expect(tour.getByTestId("tour-hint")).toHaveText("Tap Home at the top.");
   await expect(page.locator(".tour-target-ring")).toHaveText("Home");
   await page.getByRole("group", { name: "Workspace view" }).getByRole("button", { name: "Home", exact: true }).click();
+  await expect(page.locator(".tour-target-ring")).toHaveCount(0);
+  await expect(tour).toHaveAttribute("data-target", "home_tab");
+  await tour.getByTestId("tour-next").click();
+  // Skip was only on the first card. The email card points at + Add to Home.
+  await expect(tour.getByRole("heading", { name: "ME3's own email" })).toBeVisible();
+  await expect(tour.getByRole("button", { name: "Skip", exact: true })).toHaveCount(0);
+  await expect(tour).toHaveAttribute("data-target", "add_to_home");
+  // A reload picks up where the owner was.
+  await page.reload();
+  await expect(tour.getByRole("heading", { name: "ME3's own email" })).toBeVisible();
   await expect(tour).toHaveAttribute("data-target", "add_to_home");
   await page.getByRole("button", { name: "Add to Home" }).click();
   const add = page.getByRole("dialog", { name: "Add to Home" });
-  // The owner is doing the step in Add to Home, so the card steps aside rather than sit over it.
-  await expect(tour).toBeHidden();
+  // Inside Add to Home the card points at the card to pick.
+  await expect(tour).toHaveAttribute("data-target", "add_inbox");
+  await expect(tour.getByTestId("tour-hint")).toHaveText("Pick Inbox.");
   await add.getByRole("button", { name: "Inbox" }).click();
   await page.keyboard.press("Escape");
-  // A card added and back on Home: straight on to the next step, no Next to find. Skip was only on the first card.
-  await expect(tour.getByRole("heading", { name: "ME3's own email" })).toBeVisible();
-  await expect(tour.getByRole("button", { name: "Skip", exact: true })).toHaveCount(0);
-  await expect(tour.getByTestId("tour-done")).toBeVisible();
-  // A reload picks up where the owner was.
-  await page.reload();
-  await expect(page.getByTestId("app-tour").getByRole("heading", { name: "ME3's own email" })).toBeVisible();
-  await page.getByTestId("app-tour").getByRole("button", { name: "Next" }).click();
-  // The website is last: no Finish until it's done; Make my website hands over to the Build your website card.
+  // Inbox added and back on Home: straight on to the next step, no Next to find.
+  // The website is last: Finish sits beside Make my website, which hands over to the Build your website card.
   await expect(tour.getByRole("heading", { name: "Your website" })).toBeVisible();
-  await expect(tour.getByRole("button", { name: "Finish" })).toHaveCount(0);
-  // Next took the owner straight to Chat, where ME3 drafts the site: no extra taps.
+  await expect(tour.getByTestId("tour-next")).toHaveText("Finish");
+  // The tour took the owner straight to Chat, where ME3 drafts the site: no extra taps.
   await expect(page).toHaveURL(/view=chat/);
   await tour.getByRole("button", { name: "Make my website" }).click();
   await expect(page.getByTestId("site-build-ask")).toBeVisible();
@@ -243,13 +251,13 @@ test("Show me around stays over the app while the owner does each step, keeps it
   expect(state.sent).toEqual([]);
 });
 
-test("the last card closes with its ×, and walking away from it ends the tour", async ({ page }) => {
+test("the last card closes with Finish, and walking away from it ends the tour", async ({ page }) => {
   const state = await fixture(page, { tour: { status: "active", stepId: "website" } });
   await page.goto("/assistant?view=chat");
   await page.getByRole("button", { name: "Show me around" }).click();
   const tour = page.getByTestId("app-tour");
   await expect(tour.getByRole("heading", { name: "Your website" })).toBeVisible();
-  // The website's button sits in the footer where Back was.
+  // No Back on any card; the website's button sits in the footer beside Finish.
   await expect(tour.getByRole("button", { name: "Back" })).toHaveCount(0);
   await expect(tour.getByTestId("tour-task")).toHaveText("Make my website");
   // On Chat with nothing to point at, the card covers the welcome, which fades out under it.
@@ -261,7 +269,7 @@ test("the last card closes with its ×, and walking away from it ends the tour",
   state.tour = { status: "active", stepId: "website" };
   await page.goto("/assistant?view=chat");
   await page.getByRole("button", { name: "Show me around" }).click();
-  await tour.getByRole("button", { name: "Close the tour" }).click();
+  await tour.getByRole("button", { name: "Finish" }).click();
   await expect(tour).toHaveCount(0);
   await expect.poll(() => state.tour.status).toBe("finished");
 });

@@ -39,10 +39,10 @@ async function fixture(page: Page, options: { pluginUnavailable?: boolean } = {}
 }
 
 test("Core approval survives disabled plugin activity", async ({ page }) => {
+  // Waiting approvals are listed under Recent work on the assistant's page; the old settings link lands there.
   await fixture(page, { pluginUnavailable: true }); await page.goto("/assistant?settings=activity");
-  const settings = page.getByRole("dialog", { name: "Assistant settings" });
-  await expect(settings).toContainText(approval.title);
-  await settings.getByRole("button", { name: "Review", exact: true }).click();
+  await expect(page).toHaveURL(/\/agent$/);
+  await page.getByRole("region", { name: "Recent work" }).getByRole("button", { name: approval.title }).click();
   await expect(page.getByRole("dialog", { name: approval.title })).toContainText(body);
 });
 
@@ -62,10 +62,11 @@ for (const journey of [{ surface: "Chat", decision: "Approve" }, { surface: "Cha
     });
     await page.goto("/assistant?view=chat");
     const timeline = page.locator(".assistant-timeline"); await expect(timeline).toContainText("Please approve the launch email");
-    if (journey.surface === "Activity") await page.goto("/assistant?view=chat&settings=activity");
-    await (journey.surface === "Activity" ? page.getByRole("dialog", { name: "Assistant settings" }) : timeline).getByRole("button", { name: "Review", exact: true }).click();
+    // Activity: the waiting approval under Recent work on the assistant's page, then back to Chat.
+    if (journey.surface === "Activity") { await page.goto("/agent"); await page.getByRole("region", { name: "Recent work" }).getByRole("button", { name: approval.title }).click(); }
+    else await timeline.getByRole("button", { name: "Review", exact: true }).click();
     await page.getByRole("dialog", { name: approval.title }).getByRole("button", { name: journey.decision, exact: true }).click();
-    if (journey.surface === "Activity") await page.getByRole("dialog", { name: "Assistant settings" }).getByRole("button", { name: "Close", exact: true }).click();
+    if (journey.surface === "Activity") { await expect(page.getByRole("region", { name: "Recent work" })).not.toContainText(approval.title); await page.goto("/assistant?view=chat"); }
     await expect(timeline).toContainText(finalReply); await expect(timeline).not.toContainText("Please approve the launch email");
     await expect(page.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
     await page.screenshot({ path: testInfo.outputPath("resolved-chat.png"), fullPage: true });
