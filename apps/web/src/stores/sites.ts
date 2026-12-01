@@ -1177,13 +1177,27 @@ export const useSitesStore = defineStore("sites", () => {
     username: string,
     page = 1,
     limit = 50,
+    query = "",
   ): Promise<SubscriberList | null> {
     try {
-      return await api.get<SubscriberList>(
-        `/sites/${username}/subscribers?page=${page}&limit=${limit}`,
-      );
+      const params = new URLSearchParams({ page: String(page), limit: String(limit) });
+      if (query.trim()) params.set("q", query.trim());
+      return await api.get<SubscriberList>(`/sites/${username}/subscribers?${params}`);
     } catch (e: any) {
       console.error("Get subscribers error:", e);
+      return null;
+    }
+  }
+
+  async function markSubscribersMarketable(username: string, subscriberIds: number[]): Promise<number | null> {
+    try {
+      const result = await api.post<{ ok: boolean; attested: number }>(
+        `/sites/${username}/subscribers/marketing-permission/attest`,
+        { confirmed: true, statementVersion: MARKETING_PERMISSION_ATTESTATION_VERSION, subscriberIds },
+      );
+      return result.attested;
+    } catch (e: any) {
+      error.value = e.message || "Failed to mark subscribers";
       return null;
     }
   }
@@ -1337,6 +1351,7 @@ export const useSitesStore = defineStore("sites", () => {
     // Subscriber management
     getSubscriberCount,
     getSubscribers,
+    markSubscribersMarketable,
     exportSubscribers,
     addSubscriber,
     importSubscribers,

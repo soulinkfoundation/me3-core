@@ -9,6 +9,7 @@ const store = {
   error: null as string | null,
   ensureSites: vi.fn(),
   getSubscribers: vi.fn(),
+  markSubscribersMarketable: vi.fn(),
   addSubscriber: vi.fn(),
   importSubscribers: vi.fn(),
   deleteSubscriber: vi.fn(),
@@ -69,7 +70,7 @@ describe("Campaign subscribers", () => {
     const wrapper = mountList();
     await flushPromises();
 
-    expect(store.getSubscribers).toHaveBeenCalledWith("willowyoga", 1, 50);
+    expect(store.getSubscribers).toHaveBeenCalledWith("willowyoga", 1, 50, "");
     expect(wrapper.text()).toContain("3 subscribers");
     expect(wrapper.findAll(".campaign-pill").map((pill) => pill.text())).toEqual([
       "Subscribed",
@@ -83,7 +84,7 @@ describe("Campaign subscribers", () => {
     mountList({ initialSite: "retreats" });
     await flushPromises();
 
-    expect(store.getSubscribers).toHaveBeenCalledWith("retreats", 1, 50);
+    expect(store.getSubscribers).toHaveBeenCalledWith("retreats", 1, 50, "");
   });
 
   it("only marks added people as emailable when the owner ticks the consent statement", async () => {
@@ -123,6 +124,52 @@ describe("Campaign subscribers", () => {
     expect(toastSuccess).toHaveBeenCalledWith(
       "Added 120 · 4 skipped (already on the list or no valid email).",
     );
+  });
+
+  it("searches the list by email or name", async () => {
+    vi.useFakeTimers();
+    try {
+      const wrapper = mountList();
+      await flushPromises();
+      store.getSubscribers.mockResolvedValue({
+        subscribers: [subscriber(1, { first_name: "Sam", last_name: "Rivers" })],
+        pagination: { page: 1, limit: 50, total: 1, pages: 1 },
+      });
+
+      await wrapper.get('input[type="search"]').setValue("sam");
+      await vi.advanceTimersByTimeAsync(300);
+      await flushPromises();
+
+      expect(store.getSubscribers).toHaveBeenLastCalledWith("willowyoga", 1, 50, "sam");
+      expect(wrapper.text()).toContain("1 match");
+      expect(wrapper.findAll(".campaign-subscriber")).toHaveLength(1);
+
+      store.getSubscribers.mockResolvedValue({ subscribers: [], pagination: { page: 1, limit: 50, total: 0, pages: 0 } });
+      await wrapper.get('input[type="search"]').setValue("nobody");
+      await vi.advanceTimersByTimeAsync(300);
+      await flushPromises();
+      expect(wrapper.text()).toContain("No one matches “nobody”.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks someone who hasn't confirmed as subscribed after the owner confirms permission", async () => {
+    store.markSubscribersMarketable.mockResolvedValue(1);
+    const wrapper = mountList();
+    await flushPromises();
+
+    expect(wrapper.find('[aria-label="Mark person1@example.com subscribed"]').exists()).toBe(false);
+    expect(wrapper.find('[aria-label="Mark person3@example.com subscribed"]').exists()).toBe(false);
+    await wrapper.get('[aria-label="Mark person2@example.com subscribed"]').trigger("click");
+    const dialogs = wrapper.findAll('[data-test="confirm"]');
+    expect(dialogs[0]!.text()).toContain("I confirm these people asked to receive marketing email from this site.");
+    await dialogs[0]!.get('[data-test="confirm-ok"]').trigger("click");
+    await flushPromises();
+
+    expect(store.markSubscribersMarketable).toHaveBeenCalledWith("willowyoga", [2]);
+    expect(wrapper.findAll(".campaign-pill").map((pill) => pill.text())).toEqual(["Subscribed", "Subscribed", "Bounced"]);
+    expect(toastSuccess).toHaveBeenCalledWith("person2@example.com is subscribed.");
   });
 
   it("removes a subscriber after an in-app confirmation", async () => {
