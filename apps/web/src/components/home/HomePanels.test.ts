@@ -145,34 +145,27 @@ describe("Home Writing card", () => {
     expect(gratitude()).toBeTruthy();
     expect(api.patch).toHaveBeenCalledWith("/gratitude/settings", { inToday: true });
   });
-  // Failure modes: an owner who journaled from Today losing Today's page or Gratitude; the card forced on an
-  // owner who never used them, on one whose Core never answered, or back onto a Home it was removed from.
+  // Failure modes: Writing put on Home without the owner adding it; adding it leaving Gratitude off; a new
+  // install not starting with Gratitude on.
   const existing = { order: ["today"], hidden: ["inbox", "people"], pinned: [], earned: [] };
-  it("is added for an owner who had Today's page on", async () => {
-    savedLayout = existing; homeSettings = { todayPage: true }; render(); await flushPromises();
-    expect(writing()).toBeTruthy();
-    expect(pinnedOnSave()).toContain("notes");
-  });
-  it("is added for an owner who had Gratitude on, even with Today's page off", async () => {
-    savedLayout = existing; homeSettings = { todayPage: false }; gratitudeInToday = true; render(); await flushPromises();
-    expect(writing()).toBeTruthy();
-    expect(gratitude()).toBeTruthy();
-  });
-  it("is not added when neither was on, when the setting couldn't be read, or when the owner removed it", async () => {
-    savedLayout = existing; homeSettings = { todayPage: false }; render(); await flushPromises();
-    expect(writing()).toBeNull();
-    document.body.innerHTML = "";
-    homeSettings = new ApiError("Not found", 404); render(); await flushPromises();
-    expect(writing()).toBeNull();
-    document.body.innerHTML = "";
-    homeSettings = { todayPage: true }; savedLayout = { ...existing, hidden: ["inbox", "people", "notes"] }; render(); await flushPromises();
+  it("is never added on its own, even for an owner who had Today's page or Gratitude on", async () => {
+    savedLayout = existing; homeSettings = { todayPage: true }; gratitudeInToday = true; render(); await flushPromises();
     expect(writing()).toBeNull();
     expect(pinnedOnSave()).toBeUndefined();
   });
-  it("is not added to a brand-new install, which starts with Today's page off", async () => {
+  it("turns Gratitude on when the owner adds it from Add to Home", async () => {
+    savedLayout = existing; render(); await flushPromises();
+    button("Add to Home")!.click(); await flushPromises();
+    (document.body.querySelector('.home-add-tile[aria-label="Writing"]') as HTMLButtonElement).click(); await flushPromises();
+    expect(pinnedOnSave()).toContain("notes");
+    expect(api.patch).toHaveBeenCalledWith("/gratitude/settings", { inToday: true });
+    expect(gratitude()).toBeTruthy();
+  });
+  it("is not added to a brand-new install, which starts with Today's page off and Gratitude on", async () => {
     savedLayout = null; render(); await flushPromises();
     expect(writing()).toBeNull();
     expect(api.patch).toHaveBeenCalledWith("/home/settings", { todayPage: false });
+    expect(api.patch).toHaveBeenCalledWith("/gratitude/settings", { inToday: true });
     expect(api.put).toHaveBeenCalledWith("/home/layout", expect.objectContaining({ order: ["soup", "today"], pinned: ["soup"] }));
   });
 });

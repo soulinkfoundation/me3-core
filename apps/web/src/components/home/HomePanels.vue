@@ -308,9 +308,6 @@ const addCards = computed(() => addOrder.value.filter(id => available.value.incl
 // Server setting (gratitude_settings.in_today), so it follows the owner across web and the apps.
 const gratitudeOn = ref(false);
 const showGratitude = computed(() => gratitudeOn.value && !unavailable.value.includes("gratitude"));
-// The retired Today's page switch (home settings `todayPage`): read only to give earlier journalers the Writing card.
-const todayPageOn = ref(true);
-let todayPageRead = false;
 // Upcoming events only; an event drops off an hour after it starts.
 // Today is the calendar at a glance: finished events fade, the current one is marked, and an
 // event without an end counts as an hour long.
@@ -340,29 +337,15 @@ function onMissionScroll(event: Event) { const pager = event.currentTarget as HT
 const todayLabel = computed(() => new Date(`${day.value}T12:00:00`).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }));
 // Same rule as Today's page: after a tap here, a slower load doesn't put the old value back.
 let gratitudeSet = false;
-async function toggleGratitude() {
-  const next = !gratitudeOn.value;
+function toggleGratitude() { return setGratitude(!gratitudeOn.value); }
+async function setGratitude(next: boolean) {
   gratitudeSet = true;
   gratitudeOn.value = next;
   try { await api.patch("/gratitude/settings", { inToday: next }); }
   catch (error) { if (gratitudeOn.value === next) { gratitudeOn.value = !next; toastFromUnknown(error, "Couldn't change Gratitude"); } }
 }
-// Once the owner (or a new install) sets Today's page here, a slower settings load must not put the old value back.
-let todayPageSet = false;
-async function setTodayPage(next: boolean) {
-  todayPageSet = true;
-  todayPageOn.value = next;
-  try { await api.patch("/home/settings", { todayPage: next }); }
-  catch (error) { if (todayPageOn.value === next) { todayPageOn.value = !next; toastFromUnknown(error, "Couldn't change Today's page"); } }
-}
-// Today's page and Gratitude moved from Today to Writing, so an owner who had either on there gets Writing on
-// Home once the install's layout has loaded. A Writing card they removed stays removed.
-let layoutRead = false;
-function addWritingForJournalers() {
-  const { pinned, hidden } = layout.value;
-  if (!layoutRead || !available.value.includes("notes") || pinned.includes("notes") || hidden.includes("notes")) return;
-  if (gratitudeOn.value || (todayPageRead && todayPageOn.value)) { layout.value.pinned.push("notes"); save(); }
-}
+// The retired Today's page switch (home settings `todayPage`): a new install only turns it off.
+async function setTodayPage(next: boolean) { try { await api.patch("/home/settings", { todayPage: next }); } catch { /* Only a new install sets it; Writing works either way. */ } }
 const activeGoals = computed(() => goals.value.filter(goal => goal.status !== "completed"));
 const lowestArea = computed(() => [...wheel.value].filter(area => area.value !== null).sort((a, b) => a.value! - b.value!)[0]);
 const areaFor = (id?: string | null) => wheel.value.find(area => area.id === id);
@@ -400,11 +383,11 @@ async function loadLayout() {
     // First visit after the update: carry this browser's saved layout over once.
     // A brand-new install with nothing cached starts with the shared new-install layout.
     if (!result.layout) {
-      // A brand-new install also starts with Today's page off; the owner can switch it on from Today's menu.
-      if (!Object.values(layout.value).some(list => list.length)) { layout.value = newInstallHomeLayout(); setTodayPage(false); }
-      save(); layoutRead = true; return;
+      // A brand-new install also starts with Today's page off and Gratitude on, so Writing shows it once added.
+      if (!Object.values(layout.value).some(list => list.length)) { layout.value = newInstallHomeLayout(); setTodayPage(false); setGratitude(true); }
+      save(); return;
     }
-    layout.value = readLayout(result.layout); cache(); layoutRead = true;
+    layout.value = readLayout(result.layout); cache();
   } catch { /* Keep the cached layout; the next refresh tries again. */ }
 }
 watch(storageKey, () => {
@@ -412,7 +395,11 @@ watch(storageKey, () => {
   catch { layout.value = emptyHomeLayout(); }
 }, { immediate: true });
 function earn(card: HomeCard, hasData: boolean) { if (hasData && !layout.value.earned.includes(card)) { layout.value.earned.push(card); save(); } }
-function add(card: HomeCard) { layout.value.hidden = layout.value.hidden.filter(id => id !== card); if (!layout.value.pinned.includes(card)) layout.value.pinned.push(card); save(); toastSuccess(`${cards[card].title} added to Home`); }
+function add(card: HomeCard) {
+  layout.value.hidden = layout.value.hidden.filter(id => id !== card); if (!layout.value.pinned.includes(card)) layout.value.pinned.push(card); save(); toastSuccess(`${cards[card].title} added to Home`);
+  // Writing comes with Gratitude showing; the owner can hide it from the card's menu.
+  if (card === "notes" && !gratitudeOn.value) setGratitude(true);
+}
 function remove(card: HomeCard) { if (!layout.value.hidden.includes(card)) layout.value.hidden.push(card); layout.value.pinned = layout.value.pinned.filter(id => id !== card); save(); menu.value = null; }
 function setOrder(order: PanelId[]) {
   layout.value.order = [...order, ...layout.value.order.filter(id => !order.includes(id as PanelId))];
@@ -541,7 +528,6 @@ async function refresh() {
         soulink.value = homeInboxSoulink(result.recentEvents || []).map(e => ({ ...e, outcome: result.recentEvents?.find(reply => e.providerEventId && reply.direction === "outbound" && reply.providerEventId === `${e.providerEventId}:reply`)?.textBody }));
       } catch (error) { if (!(error instanceof ApiError && error.status === 404)) throw error; }
     }),
-    api.get<{ todayPage?: boolean }>("/home/settings").then(settings => { if (!disposed && !todayPageSet) { todayPageOn.value = settings.todayPage !== false; todayPageRead = true; } }).catch(() => undefined),
     resource("gratitude", async () => { const state = await api.get<{ settings?: { inToday?: boolean } }>("/gratitude"); if (!disposed && !gratitudeSet) gratitudeOn.value = Boolean(state.settings?.inToday); }),
     loadNews(),
     loadNotes(),
@@ -566,7 +552,6 @@ async function refresh() {
       if (!disposed) { accountSummary.value = { income: money(income.stats), expense: money(expense.stats) }; earn("accounts", incomeEntries.total + expenseEntries.total > 0); }
     }),
   ]);
-  if (!disposed) addWritingForJournalers();
   if (!disposed) { loading.value = false; if (!Object.keys(errors.value).length) lastRefresh.value = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
 }
 watch(day, loadToday);
