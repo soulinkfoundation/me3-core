@@ -22,6 +22,17 @@ describe("Connect YouTube for News", () => {
     await expect(startNewsYouTube(selfHosted, "https://core.example/x", { app: "ios" })).rejects.toThrow("needs ME3 Cloud");
   });
 
+  it("sends a free ME3 through ME3 Cloud and back to its own /u/{userId} address", async () => {
+    const free = { ME3_CLOUD_API_ORIGIN: CLOUD, ME3_DEPLOYMENT_MODE: "self_hosted", ME3_NEWS_YOUTUBE_BASE: () => "https://free.example/u/user_1/" } as unknown as Env;
+    const { url } = await startNewsYouTube(free, "https://free.example/api/news/follow/youtube/start", { app: "ios" });
+    const target = new URL(url);
+    expect(target.origin + target.pathname).toBe(`${CLOUD}/api/social/youtube/news/authorize`);
+    expect(target.searchParams.get("core_callback")).toBe("https://free.example/u/user_1/api/news-connect/youtube/callback/ios");
+    // Without its address (Connect YouTube off), the free ME3 keeps the plain message.
+    const off = { ...free, ME3_NEWS_YOUTUBE_BASE: () => null } as unknown as Env;
+    await expect(startNewsYouTube(off, "https://free.example/x", { app: "ios" })).rejects.toThrow("needs ME3 Cloud");
+  });
+
   it("forwards only checked tokens or a short error to the app", () => {
     expect(newsYouTubeDeepLink("ios", { state: STATE, handoff: "nyh_abc12345" })).toBe(`me3mobile://news?youtube_state=${STATE}&youtube_handoff=nyh_abc12345`);
     expect(newsYouTubeDeepLink("android", { state: STATE, error: "youtube_no_subscriptions" })).toBe(`me3android://news?youtube_error=youtube_no_subscriptions&youtube_state=${STATE}`);

@@ -389,11 +389,23 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
       if (!thread) return c.json({ ok: false, error: "Assistant thread not found" }, 404);
     }
 
+    const photosOnly = c.env.ME3_CHAT_ATTACHMENTS?.trim().toLowerCase() === "photos";
+    const configuredMaxBytes = Number(c.env.ME3_CHAT_ATTACHMENT_MAX_BYTES);
+    const maxUploadBytes = Number.isFinite(configuredMaxBytes) && configuredMaxBytes > 0
+      ? Math.min(configuredMaxBytes, MAX_ASSISTANT_ATTACHMENT_UPLOAD_BYTES)
+      : MAX_ASSISTANT_ATTACHMENT_UPLOAD_BYTES;
     const uploaded = [];
     for (const [index, file] of files.entries()) {
       const filename = sanitizeAttachmentFilename(file.name, `attachment-${index + 1}`);
       const mimeType = normalizeAssistantAttachmentMimeType(file, filename);
       const kind = classifyAssistantUploadKind(filename, mimeType);
+      // A plan that takes photos only takes the formats the model can read.
+      if (photosOnly && (kind !== "image" || !/^image\/(png|jpeg|webp|gif)$/i.test(mimeType))) {
+        return c.json(
+          { ok: false, error: `${filename} can't be sent here. Chat takes photos (JPEG, PNG, WebP or GIF).` },
+          400,
+        );
+      }
       if (!kind) {
         return c.json(
           {
@@ -403,11 +415,11 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
           400,
         );
       }
-      if (file.size > MAX_ASSISTANT_ATTACHMENT_UPLOAD_BYTES) {
+      if (file.size > maxUploadBytes) {
         return c.json(
           {
             ok: false,
-            error: `${filename} is larger than ${formatByteLimit(MAX_ASSISTANT_ATTACHMENT_UPLOAD_BYTES)}`,
+            error: `${filename} is larger than ${formatByteLimit(maxUploadBytes)}`,
           },
           400,
         );
@@ -445,15 +457,23 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
           new Date().toISOString().slice(0, 10),
           `${id}-${filename}`,
         ].join("/");
-        await c.env.SITE_ASSETS.put(storageKey, await file.arrayBuffer(), {
-          httpMetadata: { contentType: mimeType },
-          customMetadata: {
-            ownerId,
-            threadId: threadId || "",
-            filename,
-            kind,
-          },
-        });
+        try {
+          await c.env.SITE_ASSETS.put(storageKey, await file.arrayBuffer(), {
+            httpMetadata: { contentType: mimeType },
+            customMetadata: {
+              ownerId,
+              threadId: threadId || "",
+              filename,
+              kind,
+            },
+          });
+        } catch (error) {
+          // Storage with a size limit (the hosted free runtime) says so in words the owner can act on.
+          if ((error as { code?: unknown } | null)?.code === "storage_full") {
+            return c.json({ ok: false, error: (error as Error).message, code: "storage_full" }, 413);
+          }
+          throw error;
+        }
       }
 
       try {

@@ -136,3 +136,20 @@ export function usageCostMicroUsd(rows: { estimated_cost_usd: number; tokens_in:
   }
   return Math.round(total);
 }
+
+/** Made images a free user may have each calendar month (their own months, like their days). */
+export const FREE_MADE_IMAGES_PER_MONTH = 5;
+export type ImageAllowance = { month: string; count: number };
+
+/** "2026-12" for a local day "2026-12-02". */
+export const localMonth = (now: number, timeZone: string | null | undefined): string => localDay(now, timeZone).slice(0, 7);
+
+/** Images left this month; a record from an earlier month counts for nothing. */
+export function imagesLeft(allowance: ImageAllowance, month: string, perMonth = FREE_MADE_IMAGES_PER_MONTH): number {
+  return Math.max(0, perMonth - (allowance.month === month ? allowance.count : 0));
+}
+
+/** The record after one more image this month. */
+export function countImage(allowance: ImageAllowance, month: string): ImageAllowance {
+  return { month, count: (allowance.month === month ? allowance.count : 0) + 1 };
+}

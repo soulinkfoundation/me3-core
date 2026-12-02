@@ -94,14 +94,15 @@ describe("new runtime image input from canonical uploaded attachments", () => {
     expect(f.readR2).toHaveBeenCalledTimes(1); expect(f.runModel).toHaveBeenCalledTimes(1);
     expect(f.raw.prepare("SELECT COUNT(*) count FROM ai_usage_events").get()).toMatchObject({count:1});
   });
-  it("blocks the actual hosted text-only budget fallback before R2 or paid admission",async()=>{
+  // The hosted budget fallback is Claude Haiku 5.5, which reads images (the free plan's chat model too).
+  it("lets the hosted budget fallback (Haiku) read the photo",async()=>{
     const f=fixture(); f.env.ME3_DEPLOYMENT_MODE="managed";
     f.env.ME3_COMMERCE_BRIDGE_ORIGIN="https://billing.example.invalid"; f.env.ME3_COMMERCE_BRIDGE_TOKEN="synthetic-fixture";
     const policy={available:true,managed:true,currency:"usd",billingSource:"internal",defaultModel:"openai/gpt-5.5",models:[{id:"openai/gpt-5.5",label:"Synthetic",description:"Synthetic",recommended:false}],eligible:true,ineligibleReason:null,overagesEnabled:false,includedMonthlyCents:500,monthlyMaximumCents:500,minimumMonthlyMaximumCents:600,maximumMonthlyMaximumCents:50000,currentMonth:new Date().toISOString().slice(0,7),currentMonthUsageMicrousd:5000000,currentMonthBillableMicrousd:0,effectiveMaximumCents:500,fallbackActive:true};
     vi.stubGlobal("fetch",vi.fn(async()=>Response.json(policy)));
-    expect(await executeNewAgentTurn(f.env,input,new AbortController().signal)).toMatchObject({status:"failed",replyText:expect.stringMatching(/model.*cannot read images/i)});
-    expect(f.readR2).not.toHaveBeenCalled(); expect(f.runModel).not.toHaveBeenCalled();
-    expect(f.raw.prepare("SELECT COUNT(*) count FROM ai_usage_events").get()).toMatchObject({count:0});
+    const result=await executeNewAgentTurn(f.env,input,new AbortController().signal);
+    expect(result.replyText).not.toMatch(/cannot read images/i);
+    expect(f.readR2).toHaveBeenCalledTimes(1);
   });
   it("atomically binds a staged image to only one of two concurrent conversations before bytes/model admission", async () => {
     const f = fixture(); f.raw.exec("UPDATE assistant_attachments SET thread_id=NULL WHERE id='image-1'");

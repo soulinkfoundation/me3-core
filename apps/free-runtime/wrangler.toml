@@ -59,6 +59,12 @@ ANTHROPIC_BYOK_ALIAS = "me3-free"
 ME3_AGENT_FAST_MODEL = "anthropic/claude-haiku-5.5"
 # "on" adds News (the morning paper) to the free plan.
 ME3_FREE_NEWS = "on"
+# "on" offers News setup's Connect YouTube (import YouTube subscriptions) through ME3 Cloud. Leave "off" until
+# ME3 Cloud trusts free ME3 callbacks (/u/{userId}/api/news-connect/youtube/callback/*); until then Cloud refuses.
+ME3_FREE_NEWS_YOUTUBE = "off"
+# Made images (5 a month per user, free-user.ts) use Workers AI FLUX.2 klein, the cheapest image model Core offers.
+ME3_AI_IMAGE_GENERATION_PROVIDER = "workers-ai"
+ME3_AI_IMAGE_GENERATION_MODEL = "@cf/black-forest-labs/flux-2-klein-4b"
 
 # Secrets: FREE_RUNTIME_SERVICE_TOKEN (shared with ME3 Cloud); CLOUDFLARE_AI_GATEWAY_TOKEN (AI Gateway run token).
 # Free chat limits are not config here: GET/POST /internal/budget changes them live.

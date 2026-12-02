@@ -41,6 +41,12 @@ const AI_MODEL_CAPABILITY_RECORDS: readonly AiModelCapabilityRecord[] = [
     model,
     capabilities: ["text", "long-context", "reasoning", "tool-use"] as AiAgentModelCapability[],
   })),
+  // The hosted free plan's chat model: it reads the photos free owners send.
+  {
+    providerId: "anthropic",
+    model: "claude-haiku-5.5",
+    capabilities: ["text", "image_input", "tool-use"],
+  },
   {
     providerId: "anthropic",
     model: "claude-sonnet-4-6",

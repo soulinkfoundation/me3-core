@@ -3,13 +3,14 @@
 // account, reads the subscriptions, revokes the token and hands back the channel list once. Cloud keeps
 // nothing. The owner's own install keeps the list (ids, names and pictures, me3-6ptk.26) so the follow
 // sheet has it next time; only the picked channels are resolved by Soup and saved as follows.
-// Self-hosted installs without ME3 Cloud get a plain message instead.
+// Self-hosted installs without ME3 Cloud get a plain message instead. The hosted free runtime goes through
+// Cloud too: it names its own /u/{userId} address (ME3_NEWS_YOUTUBE_BASE) for Cloud to come back to.
 //
 // The app holds the state from start and checks it on the way back, so a list only lands in the setup
 // sheet that asked for it.
 import { JournalInputError } from "./journal";
 import { resolveHostedSocialOAuthOrigin } from "./social-publishing";
-import { getCoreApiOrigin } from "./sites";
+import { getCoreApiOrigin, getMe3CloudApiOrigin } from "./sites";
 import { APP_SCHEMES, parseStripeReturnApp, stripeAppReturnPage, type StripeReturnApp } from "./stripe-app-return";
 import type { Env } from "./types";
 
@@ -31,15 +32,23 @@ const readApp = (value: unknown): NewsYouTubeApp | null => value === "web" ? "we
 /** What the web return page posts to the setup window that opened it. */
 export const NEWS_YOUTUBE_MESSAGE = "me3-news-youtube";
 
+/** The free runtime's own address while it offers Connect YouTube, else null. */
+const freeRuntimeBase = (env: Env): string | null => env.ME3_NEWS_YOUTUBE_BASE?.()?.trim().replace(/\/+$/, "") || null;
+
+async function cloudOrigin(env: Env): Promise<string | null> {
+  return freeRuntimeBase(env) ? getMe3CloudApiOrigin(env) : resolveHostedSocialOAuthOrigin(env);
+}
+
 export async function startNewsYouTube(env: Env, requestUrl: string, input: unknown): Promise<{ url: string; state: string }> {
   const app = readApp((input as { app?: unknown } | null)?.app);
   if (!app) throw new JournalInputError("Connect YouTube works from ME3 on the web or in the app.");
-  const origin = await resolveHostedSocialOAuthOrigin(env);
+  const origin = await cloudOrigin(env);
   if (!origin) throw new JournalInputError("Connect YouTube needs ME3 Cloud. Add a channel by name or link instead.", 409);
   const state = randomState();
   const url = new URL("/api/social/youtube/news/authorize", origin);
   url.searchParams.set("state", state);
-  url.searchParams.set("core_callback", `${getCoreApiOrigin(env, requestUrl).replace(/\/$/, "")}/api/news-connect/youtube/callback/${app}`);
+  const base = freeRuntimeBase(env) ?? getCoreApiOrigin(env, requestUrl).replace(/\/$/, "");
+  url.searchParams.set("core_callback", `${base}/api/news-connect/youtube/callback/${app}`);
   return { url: url.toString(), state };
 }
 
@@ -107,7 +116,7 @@ export async function collectNewsYouTube(env: Env, input: unknown, fetchImpl: ty
   const state = typeof body.state === "string" ? body.state : "";
   const handoff = typeof body.handoff === "string" ? body.handoff : "";
   if (!STATE.test(state) || !HANDOFF.test(handoff)) throw new JournalInputError("That YouTube sign-in didn't come back right. Try again.");
-  const origin = await resolveHostedSocialOAuthOrigin(env);
+  const origin = await cloudOrigin(env);
   if (!origin) throw new JournalInputError("Connect YouTube needs ME3 Cloud.", 409);
 
   let response: Response;

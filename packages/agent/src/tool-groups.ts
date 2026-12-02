@@ -31,6 +31,11 @@ export const LEAN_TOOL_GROUPS: Record<string, { prefixes: string[]; summary: str
     summary: "read and write the owner's journal (daily pages and notes) and save quotes. Load it when the owner asks about their journal, notes or writing, wants something written down, or shares a quote to keep",
     hint: /\b(?:journal|diary|notes?|wr(?:ite|ote|iting)|jot|quotes?)\b/i,
   },
+  images: {
+    prefixes: ["core_images_"],
+    summary: "make a new image (a picture, drawing, illustration or logo) from a description. Load it when the owner asks you to make, draw or create an image or picture",
+    hint: /\b(?:images?|pictures?|pics?|draw(?:ing)?|illustrat\w*|logo|poster|wallpaper|artwork)\b/i,
+  },
   search: {
     prefixes: ["core_conversations_", "core_owner_", "core_docs_"],
     summary: "search past conversations and the owner's own content, and read ME3's help docs. Load it when the owner asks what was said or decided before, wants to find something they wrote, or asks how ME3 works",
