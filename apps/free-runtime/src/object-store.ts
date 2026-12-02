@@ -17,12 +17,12 @@ export class StorageFullError extends Error {
 
 type Row = { key: string; size: number; content_type: string | null; custom_json: string | null; uploaded_at: number };
 
-function objectFor(row: Row, bytes: Uint8Array<ArrayBuffer> | null) {
+function headFor(row: Row) {
   const httpMetadata = row.content_type ? { contentType: row.content_type } : {};
   const customMetadata = (() => {
     try { return JSON.parse(row.custom_json ?? "{}") as Record<string, string>; } catch { return {}; }
   })();
-  const base = {
+  return {
     key: row.key,
     size: row.size,
     uploaded: new Date(row.uploaded_at),
@@ -32,9 +32,12 @@ function objectFor(row: Row, bytes: Uint8Array<ArrayBuffer> | null) {
       if (row.content_type) headers.set("content-type", row.content_type);
     },
   };
-  if (!bytes) return base;
+}
+
+/** An object with its bytes: typed apart from a head so a get's body and arrayBuffer are always there. */
+function objectFor(row: Row, bytes: Uint8Array<ArrayBuffer>) {
   return {
-    ...base,
+    ...headFor(row),
     get body() { return new Response(bytes).body!; },
     bodyUsed: false,
     arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
@@ -96,7 +99,7 @@ export function createObjectStore(host: SqlHost, limits: ObjectStoreLimits) {
           sql.exec("INSERT INTO free_object_parts (key, part, data) VALUES (?, ?, ?)", key, part, chunk.buffer);
         }
       });
-      return objectFor({ key, size: bytes.byteLength, content_type: contentType, custom_json: JSON.stringify(options?.customMetadata ?? {}), uploaded_at: uploadedAt }, null);
+      return headFor({ key, size: bytes.byteLength, content_type: contentType, custom_json: JSON.stringify(options?.customMetadata ?? {}), uploaded_at: uploadedAt });
     },
     async get(key: string) {
       prepare();
@@ -106,7 +109,7 @@ export function createObjectStore(host: SqlHost, limits: ObjectStoreLimits) {
     async head(key: string) {
       prepare();
       const found = row(key);
-      return found ? objectFor(found, null) : null;
+      return found ? headFor(found) : null;
     },
     async delete(keys: string | string[]) {
       prepare();
