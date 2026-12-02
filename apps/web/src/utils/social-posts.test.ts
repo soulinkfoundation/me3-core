@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { account, capabilities, post, version } from "./social-posts.fixtures";
 import {
   attentionItems,
-  connectableNetworks,
+  SOCIAL_NETWORKS,
   foldIndex,
   mentionsIn,
   renderPostText,
@@ -49,9 +49,8 @@ describe("social posts", () => {
     expect(visibleVersions(post([version({ platform: "tiktok" }), version({ platform: "linkedin" })])).map((item) => item.platform)).toEqual(["linkedin", "tiktok"]);
   });
 
-  it("offers TikTok only to owners who already connected it until app review passes", () => {
-    expect(connectableNetworks([]).map((network) => network.id)).not.toContain("tiktok");
-    expect(connectableNetworks([account("tiktok", "revoked")]).map((network) => network.id)).toContain("tiktok");
+  it("offers TikTok to every owner", () => {
+    expect(SOCIAL_NETWORKS.map((network) => network.id)).toContain("tiktok");
   });
 
   it("needs a video for TikTok and says when it's on its way", () => {
