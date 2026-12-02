@@ -43,7 +43,9 @@ export async function generateAgentProviderImage(env: Env, model: string, prompt
     input = { multipart: { body: request.body, contentType: request.headers.get("content-type") } };
   }
   // A paid image operation cannot be retried behind its durable admission or priced from a cache hit.
-  const output = await ai.run(model, input, { gateway: { id: gatewayId, metadata, skipCache: true, retries: { maxAttempts: 1 } }, signal });
+  // Workers AI FLUX takes a multipart stream, which AI Gateway refuses ("does not support ReadableStreams"),
+  // so it runs on Workers AI directly; its fixed price is set here, not read from Gateway logs.
+  const output = await ai.run(model, input, model.startsWith("@cf/") ? { signal } : { gateway: { id: gatewayId, metadata, skipCache: true, retries: { maxAttempts: 1 } }, signal });
   signal.throwIfAborted();
   const root = record(output); const result = record(root?.result) ?? root;
   if (root?.success === false || (typeof result?.state === "string" && result.state !== "Completed")) throw new Error("Image provider did not return a completed image");
