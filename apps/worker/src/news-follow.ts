@@ -20,7 +20,7 @@ export async function getNewsFollowList(env: Env, userId: string, options: { med
   const topics = newsFollowTopics(settings.work.filter(chip => chip.on).map(chip => chip.word), settings.mine.filter(chip => chip.on).map(chip => chip.word), projectNameWords(state.projects));
   const medium = options.medium === "read" || options.medium === "listen" || options.medium === "watch" ? options.medium : undefined;
   let suggestions: SoupFollowSuggestion[];
-  try { suggestions = await soupClientFor(env).follow({ topics, feelings: settings.base, country: settings.country, ...(medium ? { medium } : {}), limit: 30 }); }
+  try { suggestions = await soupClientFor(env).follow({ topics, feelings: settings.base, country: settings.country, ...(medium ? { medium } : {}), limit: 40 }); }
   catch (error) {
     if (error instanceof SoupUnavailableError) throw new JournalInputError("The Human Soup's list of voices isn't ready just now.", 502);
     throw error;

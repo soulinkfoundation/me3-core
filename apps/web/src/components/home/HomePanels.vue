@@ -9,9 +9,9 @@ import HomeNotesCard, { type HomeNote } from "./HomeNotesCard.vue";
 import NewsCard from "./NewsCard.vue";
 import NewsReader from "../news/NewsReader.vue";
 import NewsSettingsSheet from "../news/NewsSettingsSheet.vue";
-import { type NewsPaper, type NewsPaperAction, type NewsRating, type NewsToday } from "../../utils/news";
+import NewsSetupSheet from "../news/NewsSetupSheet.vue";
+import { newsCardPlace, type NewsPageKind, type NewsPaper, type NewsPaperAction, type NewsRating, type NewsToday } from "../../utils/news";
 import AppDialog from "../AppDialog.vue";
-import AssistantApprovalDialog from "../AssistantApprovalDialog.vue";
 import PaymentsNeedYou from "./PaymentsNeedYou.vue";
 import HomeGreeting from "./HomeGreeting.vue";
 import { useAppToast } from "../../composables/useAppToast";
@@ -29,7 +29,7 @@ import CustomCardFace from "./CustomCardFace.vue";
 import CustomCardAbout from "./CustomCardAbout.vue";
 import CustomCardStarter from "./CustomCardStarter.vue";
 import { homeCardCall, homePanelOrder, optimisticHomeCard, readHomeCardRecord, readHomeCardsResponse, shownCustomCards, withCustomCard, withoutCustomCard, type HomeCardRecord, type HomeCardRequest } from "../../utils/homeCards";
-const emit = defineEmits<{ suggest: [text: string]; ask: [text: string]; approvalResolved: [] }>();
+const emit = defineEmits<{ suggest: [text: string]; ask: [text: string] }>();
 const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true });
 const auth = useAuthStore();
 const contactsStore = useContactsStore();
@@ -68,9 +68,6 @@ async function copyLoginCode(login: { code: string; sender: { name: string } }) 
   try { await navigator.clipboard.writeText(login.code); toastSuccess(`${login.sender.name} code copied`); }
   catch (error) { toastFromUnknown(error, "Couldn't copy the code"); }
 }
-const approvals = ref<{ id: string; pluginId?: string; title: string; summary?: string | null; payload?: Record<string, unknown> }[]>([]);
-const reviewApproval = ref<(typeof approvals.value)[number] | null>(null);
-const approvalError = ref("");
 const { toastFromUnknown, toastSuccess, toast } = useAppToast();
 const events = ref<{ id: string; title: string; start: string; end?: string | null; allDay?: boolean }[]>([]);
 const defaultAreas: HomeWheelArea[] = [
@@ -96,7 +93,6 @@ const isCustom = (id: PanelId): id is CustomId => !(HOME_CARDS as readonly strin
 const errors = ref<Partial<Record<HomeResource, string>>>({});
 const loading = ref(true);
 useAppLoadingWhile(loading);
-const busy = ref<string[]>([]);
 const dialog = ref<"add" | "custom" | null>(null);
 const panels = ref<HTMLElement | null>(null);
 const unavailable = ref<HomeResource[]>([]);
@@ -211,13 +207,14 @@ const newsPaper = computed<NewsPaper | null>(() => news.value?.paper ?? null);
 const newsBuilding = ref(false);
 const newsReader = ref(false);
 const newsSettingsOpen = ref(false);
+const newsSetupOpen = ref(false);
 const newsFresh = ref(false);
 let newsOpenWhenLoaded = false;
 // On Home: the intro until News is set up, then today's paper unless it is hidden until tomorrow.
 const newsShow = computed(() => Boolean(news.value) && (!news.value!.setUp || newsBuilding.value || Boolean(newsPaper.value && !newsPaper.value.hiddenAt)));
-const newsRead = computed(() => Boolean(newsPaper.value?.readAt));
+// The card looks the same once the paper is read (me3-6ptk.26): the town and its weather sit in the header.
 // Once read, the card says when the next paper comes.
-const newsDetail = computed(() => newsPaper.value?.readAt && news.value ? `Read · tomorrow at ${news.value.nextTime}` : "");
+const newsDetail = computed(() => newsPaper.value ? newsCardPlace(newsPaper.value) : "");
 /** The card drops onto Home once for each new paper, and again when it is brought back. */
 function landNews(paper?: NewsPaper) {
   if (paper) {
@@ -258,6 +255,22 @@ async function newsBuild() {
     landNews();
   } catch (error) { toastFromUnknown(error, "Couldn't get today's news just now"); }
   finally { newsBuilding.value = false; }
+}
+// The setup sheet (me3-6ptk.13): first setup from the intro, or "Change my order" from settings.
+// Setting up in chat still works for anyone who asks ME3 to.
+/** The Home card opens the paper on the page its story lives on (me3-6ptk.26). */
+const newsStartPage = ref<NewsPageKind | undefined>(undefined);
+function openNewsAt(page?: NewsPageKind) { newsStartPage.value = page; newsReader.value = true; }
+watch(newsReader, open => { if (!open) newsStartPage.value = undefined; });
+/** Changing the order walks the whole setup again, from the settings or the paper's last page. */
+function newsChangeOrder() { newsSettingsOpen.value = false; newsReader.value = false; newsSetupOpen.value = true; }
+function newsSetupClosed() { newsSetupOpen.value = false; void loadNews(); }
+/** Setup just cooked the first paper: show it on Home and open it. */
+function newsSetupFinished(paper: NewsPaper) {
+  newsSetupOpen.value = false;
+  if (news.value) news.value = { ...news.value, setUp: true, paper };
+  newsReader.value = true;
+  void loadNews();
 }
 /** Opens today's paper from chat or a notification: now, or as soon as it has loaded. */
 function openNews() {
@@ -486,14 +499,11 @@ async function loadToday() {
   await resource("today", async () => {
     const start = new Date(`${day.value}T00:00:00`); const end = new Date(start); end.setDate(end.getDate() + 1);
     type Event = { id: string; title?: string; contextType?: string; startsAt?: string; endsAt?: string; remindAt?: string; dueAt?: string; scheduledFor?: string; allDay?: boolean; status?: string; archivedAt?: string; starts_at?: string; ends_at?: string; guest_name?: string };
-    const [feedResult, pendingResult, sitesResult] = await Promise.allSettled([
+    const [feedResult, sitesResult] = await Promise.allSettled([
       api.get<{ events?: Event[]; importedEvents?: Event[]; bookings?: Event[]; reminders?: Event[]; tasks?: Event[]; sources?: unknown[] }>(`/calendar/feed?${new URLSearchParams({ start: start.toISOString(), end: end.toISOString() })}`),
-      api.get<{ approvals: typeof approvals.value }>("/mission-control/approvals?status=pending"),
       api.get<{ sites: { username: string; bookings_enabled?: boolean; bookingsEnabled?: boolean }[] }>("/sites"),
     ]);
     if (disposed || generation !== todayGeneration) return;
-    // The first website draft lives in chat, where its preview and Publish are; Home doesn't repeat it.
-    if (pendingResult.status === "fulfilled") approvals.value = pendingResult.value.approvals.filter(approval => approval.payload?.kind !== "site_draft");
     if (feedResult.status === "rejected") throw feedResult.reason;
     if (sitesResult.status === "rejected") throw sitesResult.reason;
     const feed = feedResult.value; const sites = sitesResult.value;
@@ -508,7 +518,6 @@ async function loadToday() {
         return [{ id: e.id, title: e.title || `Meeting with ${e.guest_name || "a guest"}`, start: time.toISOString(), end: finish ? new Date(finish).toISOString() : null, allDay: e.allDay }];
       }).sort((a, b) => a.start.localeCompare(b.start));
     calendarConnected.value = Boolean(feed.sources?.length);
-    if (pendingResult.status === "rejected") throw pendingResult.reason;
   });
 }
 function money(stats: { thisMonthTotals?: { currency: string; amountCents: number }[]; thisMonthCents?: number; defaultCurrency?: string }): string {
@@ -560,41 +569,6 @@ async function refresh() {
   if (!disposed) addWritingForJournalers();
   if (!disposed) { loading.value = false; if (!Object.keys(errors.value).length) lastRefresh.value = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
 }
-async function confirm(id: string) {
-  if (busy.value.includes(id)) return; busy.value.push(id);
-  try { await api.post(`/mission-control/approvals/${encodeURIComponent(id)}`, { decision: "approved" }); approvals.value = approvals.value.filter(a => a.id !== id); delete errors.value.today; }
-  catch (error) { toastFromUnknown(error, "Couldn't confirm"); }
-  finally { busy.value = busy.value.filter(item => item !== id); }
-}
-// Dismiss declines it: saved email drafts are assistant proposals, the rest Mission Control approvals.
-async function dismiss(approval: (typeof approvals.value)[number]) {
-  if (busy.value.includes(approval.id)) return; busy.value.push(approval.id);
-  try {
-    const path = approval.pluginId === "me3.core" ? `/assistant/approvals/${encodeURIComponent(approval.id)}` : `/mission-control/approvals/${encodeURIComponent(approval.id)}`;
-    await api.post(path, { decision: "declined" });
-    approvals.value = approvals.value.filter(item => item.id !== approval.id); delete errors.value.today;
-    if (approval.pluginId === "me3.core") emit("approvalResolved");
-  } catch (error) { toastFromUnknown(error, "Couldn't dismiss"); }
-  finally { busy.value = busy.value.filter(id => id !== approval.id); }
-}
-async function decideCoreApproval(decision: "approved" | "declined") {
-  const approval = reviewApproval.value;
-  if (!approval || busy.value.includes(approval.id)) return;
-  busy.value.push(approval.id); approvalError.value = "";
-  try {
-    await api.post(`/assistant/approvals/${encodeURIComponent(approval.id)}`, { decision });
-    approvals.value = approvals.value.filter(item => item.id !== approval.id); reviewApproval.value = null;
-    emit("approvalResolved");
-    await loadToday();
-  } catch (error) { approvalError.value = error instanceof Error ? error.message : "Couldn't save this decision. Try again."; toastFromUnknown(error, "Couldn't save approval"); }
-  finally { busy.value = busy.value.filter(id => id !== approval.id); }
-}
-// A payment card stays open after approval to show the hand-over; the list behind it refreshes.
-function paymentResolved() {
-  const approval = reviewApproval.value;
-  if (approval) approvals.value = approvals.value.filter(item => item.id !== approval.id);
-  emit("approvalResolved");
-}
 watch(day, loadToday);
 watch(() => props.active, active => {
   if (!active) return;
@@ -645,7 +619,7 @@ onBeforeUnmount(() => {
             </template>
           </CustomCardFace>
         </article>
-        <article v-else :ref="el => setCardElement(card, el)" class="home-card" :class="{ 'home-card--landing': card === 'soup' && newsFresh, 'home-card--line': card === 'soup' && newsRead }" :aria-label="cards[card].title" @contextmenu.prevent="openMenu(card)" @pointerdown="beginPress($event, card)" @pointermove="trackPress" @pointerup="cancelPress" @pointercancel="cancelPress">
+        <article v-else :ref="el => setCardElement(card, el)" class="home-card" :class="{ 'home-card--landing': card === 'soup' && newsFresh }" :aria-label="cards[card].title" @contextmenu.prevent="openMenu(card)" @pointerdown="beginPress($event, card)" @pointermove="trackPress" @pointerup="cancelPress" @pointercancel="cancelPress">
           <header class="home-card__header">
             <!-- News opens the paper in place; a RouterLink here would also navigate, since its own click handler runs before ours. -->
             <button v-if="card === 'soup' && newsPaper" type="button" class="home-card__title" @click="newsReader = true"><span class="home-emoji" aria-hidden="true">{{ cards[card].emoji }}</span><span>{{ cards[card].title }}</span></button>
@@ -679,12 +653,6 @@ onBeforeUnmount(() => {
           <div class="home-card__body">
             <div v-if="cardPending(card)" class="home-skeleton" role="status" aria-label="Loading content"><i /><i /><i /></div>
             <template v-else-if="card === 'today'">
-              <div v-for="approval in approvals.slice(0, 3)" :key="approval.id" class="home-approval">
-                <span class="home-approval__what"><strong>{{ approval.title }}</strong><span v-if="approval.summary" class="home-muted"> · {{ journalPreview(approval.summary) }}</span></span>
-                <button v-if="approval.pluginId === 'me3.core'" type="button" class="home-approval__go" :disabled="busy.includes(approval.id)" @click="reviewApproval = approval; approvalError = ''">Review</button>
-                <button v-else type="button" class="home-approval__go" :disabled="busy.includes(approval.id)" @click="confirm(approval.id)">Confirm</button>
-                <button type="button" class="home-approval__x" :aria-label="`Dismiss ${approval.title}`" :disabled="busy.includes(approval.id)" @click="dismiss(approval)"><UiIcon name="X" :size="16" /></button>
-              </div>
               <!-- The title already opens Calendar, so the empty day is one quiet line. A new owner's is their first step: connect a calendar. -->
               <template v-if="!events.length">
                 <p v-if="calendarConnected" class="home-empty-day">Nothing scheduled</p>
@@ -762,7 +730,7 @@ onBeforeUnmount(() => {
               </template>
               <HomeNotesCard :ref="el => { notesCard = el as typeof notesCard }" v-model:open="notesOpen" :notes="notes" @saved="noteSaved" />
             </template>
-            <NewsCard v-else-if="card === 'soup' && news" :today="news" :building="newsBuilding" @setup="emit('ask', 'Set up my news')" @open="newsReader = true" />
+            <NewsCard v-else-if="card === 'soup' && news" :today="news" :building="newsBuilding" @setup="newsChangeOrder()" @open="openNewsAt" />
             <template v-else-if="card === 'people'"><template v-if="peopleCard.state === 'people'"><button v-for="person in peopleCard.people" :key="person.id" type="button" class="home-person" @click="openPersonId = person.id"><PersonAvatar :contact="person" :size="40" /><strong>{{ firstName(person.name) }}</strong><span class="home-muted home-person__since">{{ formatSinceShort(person.lastInTouchAt) || 'Not yet' }}</span></button></template><p v-else class="home-muted">All caught up.</p></template>
           </div>
         </article>
@@ -784,9 +752,9 @@ onBeforeUnmount(() => {
     </AppDialog>
     <CustomCardAbout :record="aboutCard" :working="aboutWorking" @close="aboutCardId = null" @rollback="rollbackCard" @remove="removeCard" @change="aboutCard && changeWithME3(aboutCard)" />
     <PersonSheet :contact="openPerson" @close="openPersonId = null" />
-    <NewsReader v-if="newsReader && newsPaper && news" :paper="newsPaper" :next-time="news.nextTime" @close="newsReader = false" @done="newsDone" @settings="newsSettingsOpen = true" @rate="newsRate" @ask="newsAsk" />
-    <NewsSettingsSheet :open="newsSettingsOpen" @close="newsSettingsOpen = false" />
-    <AssistantApprovalDialog :approval="reviewApproval" :busy="Boolean(reviewApproval && busy.includes(reviewApproval.id))" :error="approvalError" @close="reviewApproval = null" @decide="decideCoreApproval" @resolved="paymentResolved" />
+    <NewsReader v-if="newsReader && newsPaper && news" :paper="newsPaper" :next-time="news.nextTime" :start-page="newsStartPage" @close="newsReader = false" @done="newsDone" @settings="newsSettingsOpen = true" @rate="newsRate" @ask="newsAsk" @order="newsChangeOrder" />
+    <NewsSettingsSheet :open="newsSettingsOpen" @close="newsSettingsOpen = false" @order="newsChangeOrder" />
+    <NewsSetupSheet v-if="newsSetupOpen" @close="newsSetupClosed" @finished="newsSetupFinished" />
   </div>
 </template>
 
@@ -821,10 +789,6 @@ onBeforeUnmount(() => {
 .home-card--landing { animation: home-news-land .7s cubic-bezier(.2, 1.4, .4, 1) both; }
 @keyframes home-news-land { 0% { transform: translateY(-50px) rotate(-4deg); opacity: 0; } 60% { transform: translateY(4px) rotate(.6deg); opacity: 1; } 100% { transform: none; } }
 @media (prefers-reduced-motion: reduce) { .home-card--landing { animation: none; } }
-.home-card--line .home-card__header { flex-wrap: nowrap; padding-bottom: 10px; }
-.home-card--line .home-card__detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.home-card--line .home-card__controls > button { width: 40px; min-width: 40px; }
-.home-card--line .home-card__body { display: none; }
 .home-card__menu button.home-menu-two { height: auto; padding-top: 8px; padding-bottom: 8px; }
 .home-menu-two span { display: flex; flex-direction: column; line-height: 1.25; }
 .home-menu-two small { font-size: 12px; font-weight: 400; color: var(--ui-text-muted); }
@@ -883,10 +847,6 @@ p { margin: 4px 0; }
 .home-event > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .home-time { min-width: 50px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .home-task-check { display: grid; place-items: center; min-width: 36px; width: 36px; margin-left: -8px; flex-shrink: 0; color: var(--ui-text-muted); }
-.home-approval { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px 0 12px; margin: 2px 0 6px; background: var(--ui-accent-soft); border-radius: 14px; font-size: 14px; }
-.home-approval__what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.home-approval__go { min-width: 0; min-height: 32px; padding: 0 12px; border-radius: 999px; background: var(--ui-primary); color: var(--ui-primary-contrast); font-size: 13px; font-weight: 600; }
-.home-approval__x { display: grid; place-items: center; min-width: 36px; color: var(--ui-text-muted); }
 .home-event { display: grid; grid-template-columns: 48px 3px minmax(0, 1fr); gap: 10px; align-items: center; min-height: 34px; color: var(--ui-text); text-decoration: none; }
 .home-event__bar { height: 18px; border-radius: 3px; background: var(--ui-accent); }
 .home-event__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -928,7 +888,6 @@ p { margin: 4px 0; }
 .home-pager-dots { display: flex; justify-content: center; gap: 6px; }
 .home-pager-dots i { width: 6px; height: 6px; border-radius: 50%; background: color-mix(in srgb, var(--ui-text) 22%, transparent); }
 .home-pager-dots i.is-on { background: var(--ui-text); }
-.home-approval strong { font-size: 14px; font-weight: 600; }
 .home-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .home-actions button { padding: 0 4px; }
 .home-actions button:first-child:not(.home-quiet) { color: var(--ui-primary-contrast); background: var(--ui-primary); padding: 0 16px; border-radius: 24px; }

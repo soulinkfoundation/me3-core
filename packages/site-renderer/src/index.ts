@@ -7,7 +7,7 @@ import { bookingNavigationScript } from "./booking-navigation.js";
 import { bookingConfirmationMarkup, bookingConfirmationRuntime, bookingConfirmationCss } from "./booking-confirmation.js";
 export { normalizeSiteTheme, siteThemes } from "./themes.js";
 export type { SiteColorMode, SiteThemeId } from "./themes.js";
-import { renderProductCheckout, renderProductDock, productCheckoutCss, safeEnquireHref } from "./product-checkout.js";
+import { renderProductCheckout, renderProductDock, productCheckoutCss, rememberBuyerDetailsScript, safeEnquireHref } from "./product-checkout.js";
 import type { ProductOption } from "./product-offer.js";
 import { productShopCss, renderProductGallery, renderShopAvailabilityScript, renderShopCard } from "./product-shop.js";
 import { localizeRegionalPrices, regionalPricingCountries, type RegionalPrice } from "./regional-pricing.js";
@@ -887,7 +887,7 @@ function generateContentPageHtml(
     capabilities,
   );
   const endAction = profile.extensions?.["me3.app/site"] ? siteActionLink(profile, "site-end-action__button", basePath) : "";
-  const purchase = product ? { ...product, username: profile.handle || "", slug: product.slug || "", enabled: capabilities.productCheckoutEnabled } : null;
+  const purchase = product ? { ...product, username: profile.handle || "", payeeName: profile.name, slug: product.slug || "", enabled: capabilities.productCheckoutEnabled } : null;
   const gallery = product ? renderProductGallery(product, title, basePath) : "";
   // A product page sets its photo beside a buy panel; the description follows the purchase box.
   const main = purchase
@@ -1625,6 +1625,7 @@ function generateBookingTypeBody(
     }).join("");
     return generateEventBookingWidget({
       username: profile.handle || "owner",
+      payeeName: profile.name,
       bookingType: "class",
       modern: Boolean(profile.extensions?.["me3.app/site"]),
       offers: classes,
@@ -1646,6 +1647,7 @@ function generateBookingTypeBody(
     }).join("");
     return generateEventBookingWidget({
       username: profile.handle || "owner",
+      payeeName: profile.name,
       bookingType: "retreat",
       modern: Boolean(profile.extensions?.["me3.app/site"]),
       offers: retreats,
@@ -1679,6 +1681,7 @@ function generateBookingTypeBody(
 
   return generatePaidBookingWidget({
     username: profile.handle || "owner",
+    payeeName: profile.name,
     modern: Boolean(profile.extensions?.["me3.app/site"]),
     offers,
     availability: type.availability || book?.availability || {},
@@ -1701,6 +1704,7 @@ function renderBookingOfferDescription(value?: string): string {
 
 function generateEventBookingWidget(input: {
   username: string;
+  payeeName?: string;
   modern: boolean;
   bookingType: "class" | "retreat";
   offers: Array<BookingClass | BookingRetreat>;
@@ -1760,8 +1764,8 @@ function generateEventBookingWidget(input: {
         <input name="guestName" type="text" autocomplete="name" required placeholder="Your name" aria-label="Your name">
         <input name="guestEmail" type="email" autocomplete="email" inputmode="email" required pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+" title="Enter a valid email address." placeholder="Your email" aria-label="Your email">
         <textarea name="notes" rows="3" placeholder="Notes (optional)" aria-label="Notes"></textarea>
-        <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>Pay directly</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
-        <p class="booking-payment-later" data-event-payment-later hidden>Payment is not taken now. You’ll receive payment details by email after booking.</p>
+        <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>${escapeHtml(payDirectlyLabel(input.payeeName))}</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
+        <p class="booking-payment-later" data-event-payment-later hidden>Next you’ll see how to pay. Your spot is held while you pay.</p>
         <button type="submit" class="booking-submit">${input.bookingType === "class" ? "Book class" : "Reserve a place"}</button>
       </form>
     </div>
@@ -1783,6 +1787,7 @@ function eventBookingWidgetScript(): string {
   if(!root||!root.matches('[data-event-booking-widget]'))return;
   var config=JSON.parse(root.querySelector('[data-event-booking-config]').textContent||'{}');
   var form=root.querySelector('[data-event-booking-form]');
+  (${rememberBuyerDetailsScript})(form);
   var statusEl=root.querySelector('[data-event-booking-status]');
   ${bookingConfirmationRuntime()}
   var occurrenceEl=root.querySelector('[data-event-occurrence]');
@@ -1821,8 +1826,15 @@ function eventBookingWidgetScript(): string {
 })();`;
 }
 
+/** "Pay Clara directly": the buyer-facing name for paying the owner themselves. */
+function payDirectlyLabel(name?: string): string {
+  const first = (name || "").trim().split(/\s+/)[0];
+  return first ? `Pay ${first} directly` : "Pay directly";
+}
+
 function generatePaidBookingWidget(input: {
   username: string;
+  payeeName?: string;
   modern: boolean;
   offers: BookingOffer[];
   availability: { timezone?: string; windows?: Record<string, string[]> };
@@ -1881,8 +1893,8 @@ function generatePaidBookingWidget(input: {
         <input name="guestName" type="text" autocomplete="name" required placeholder="Your name" aria-label="Your name">
         <input name="guestEmail" type="email" autocomplete="email" inputmode="email" required pattern="[^\\s@]+@[^\\s@]+\\.[^\\s@]+" title="Enter a valid email address." placeholder="Your email" aria-label="Your email">
         <textarea name="notes" rows="3" placeholder="Notes (optional)" aria-label="Notes"></textarea>
-        <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>Pay directly</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
-        <p class="booking-payment-later" data-booking-payment-later hidden>Payment is not taken now. You’ll receive payment details by email after booking.</p>
+        <fieldset class="pay-choice" data-pay-choice hidden><legend>How would you like to pay?</legend><label><input type="radio" name="payChoice" value="card" checked><span><strong>Card, Apple Pay or Google Pay</strong><small>Pay now, booked straight away.</small></span></label><label><input type="radio" name="payChoice" value="direct"><span><strong>${escapeHtml(payDirectlyLabel(input.payeeName))}</strong><small>By PayPal, bank transfer or similar. Booked once your payment is confirmed.</small></span></label></fieldset>
+        <p class="booking-payment-later" data-booking-payment-later hidden>Next you’ll see how to pay. Your spot is held while you pay.</p>
         <div class="booking-actions">
           <button type="button" class="booking-back" data-booking-back>Back</button>
           <button type="submit" class="booking-submit">Confirm Booking</button>
@@ -1902,6 +1914,7 @@ function paidBookingWidgetScript(): string {
   if(!root||!root.matches('[data-booking-widget]')) return;
   var config=JSON.parse(root.querySelector('[data-booking-config]').textContent||'{}');
   var form=root.querySelector('.booking-form');
+  (${rememberBuyerDetailsScript})(form);
   var statusEl=root.querySelector('[data-booking-status]');
   ${bookingConfirmationRuntime()}
   var dateInput=root.querySelector('input[name="localDate"]');
@@ -1949,7 +1962,8 @@ function paidBookingWidgetScript(): string {
     var selected=offer();var pricing=selected&&selected.pricing;
     var direct=!!(pricing&&pricing.allowPayDirectly&&form.elements.payChoice&&form.elements.payChoice.value==='direct');
     var amount=amountInput?Number(amountInput.value):pricing&&pricing.suggestedAmount;
-    submitLabel=pricing&&pricing.enabled&&pricing.paymentMethod!=='manual'&&!direct&&amount>0?'Continue to payment · '+formatAmount(amount,pricing.currency):'Confirm Booking';
+    var payDirect=!!(pricing&&pricing.enabled&&(pricing.paymentMethod==='manual'||direct)&&amount>0);
+    submitLabel=pricing&&pricing.enabled&&!payDirect&&amount>0?'Continue to payment · '+formatAmount(amount,pricing.currency):payDirect?'Hold my spot':'Confirm Booking';
     if(!submitButton.disabled)submitButton.textContent=submitLabel;
   }
   Array.prototype.forEach.call(form.querySelectorAll('input[name="payChoice"]'),function(input){input.addEventListener('change',updateSubmitLabel);});
@@ -2579,7 +2593,9 @@ function formatPricing(pricing?: BookingPricingConfig): string {
   const amount = typeof pricing.suggestedAmount === "number" ? pricing.suggestedAmount : 0;
   if (amount <= 0 && pricing.allowFree) return "Free";
   const prefix = pricing.allowFlexiblePricing === false ? "" : "From ";
-  return `${prefix}${currencySymbol(pricing.currency || "USD")}${amount}`;
+  // Whole amounts stay short ("€60"); anything with cents shows both digits ("€60.50").
+  const shown = Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
+  return `${prefix}${currencySymbol(pricing.currency || "USD")}${shown}`;
 }
 
 function currencySymbol(currency: string): string {

@@ -26,6 +26,7 @@ const MANAGED_MODELS = [
   "anthropic/claude-fable-5.2",
   "openai/gpt-6.1-terra",
   "google/gemini-4-carbon",
+  "google/gemini-4-hydrogen",
   "google/gemini-3.8-flash",
   "xai/grok-4.7",
   "deepseek-ai/deepseek-v4.1-flash-1017",

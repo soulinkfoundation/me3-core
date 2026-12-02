@@ -184,6 +184,28 @@ describe("pay-directly product orders", () => {
     expect(sent.paymentInstructions).toMatch(/ME3-[2-9A-HJ-NP-Z]{4}/);
   });
 
+  it("keeps the order and its pay page when the payment email cannot be sent", async () => {
+    const { env, orders, paymentMethods } = createEnv(product);
+    paymentMethods.push(row({ id: "pp", kind: "paypal", link: "https://paypal.me/owner" }));
+    sendProductPaymentInstructionsEmail.mockResolvedValueOnce({ status: "failed", error: "SMTP is not ready to send yet" });
+    // The fake database keeps no pay-page tokens; give this order one.
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = ((sql: string) => sql.startsWith("SELECT pay_token")
+      ? { bind() { return this; }, async first() { return { pay_token: "tok123" }; } }
+      : prepare(sql)) as typeof env.DB.prepare;
+    const result = await order(env) as { payUrl?: string; message?: string };
+    expect(result.payUrl).toBe("/api/pay/tok123");
+    expect(result.message).toContain("could not email you");
+    expect(orders[0]).toMatchObject({ status: "pending", amount_due: 4900, payment_method: "manual" });
+  });
+
+  it("still refuses the order when the email fails and there is no pay page to fall back on", async () => {
+    const { env, paymentMethods } = createEnv(product);
+    paymentMethods.push(row({ id: "pp", kind: "paypal", link: "https://paypal.me/owner" }));
+    sendProductPaymentInstructionsEmail.mockResolvedValueOnce({ status: "failed", error: "SMTP is not ready to send yet" });
+    await expect(order(env)).rejects.toMatchObject({ status: 502 });
+  });
+
   it("sends only the owner's note when no method is saved", async () => {
     const { env } = createEnv({ ...product, paymentInstructions: "Pay at https://pay.example/clarity" });
     sendProductPaymentInstructionsEmail.mockResolvedValueOnce({ status: "sent" });

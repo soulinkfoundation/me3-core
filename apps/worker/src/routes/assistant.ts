@@ -53,6 +53,7 @@ import {
 } from "../voice-dictation";
 import type { AppContext, AppHono } from "../http/types";
 import type { Env } from "../types";
+import { readAgentPeopleResult } from "../agent-people-card";
 import { getPrimaryAssistantThread, resolvePrimaryAssistantThread, type AssistantThreadRow } from "../assistant-primary-thread";
 import { needsArchivedTitle, sqliteTimestampToIso, titleArchivedThread } from "../assistant-thread-title";
 
@@ -388,11 +389,23 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
       if (!thread) return c.json({ ok: false, error: "Assistant thread not found" }, 404);
     }
 
+    const photosOnly = c.env.ME3_CHAT_ATTACHMENTS?.trim().toLowerCase() === "photos";
+    const configuredMaxBytes = Number(c.env.ME3_CHAT_ATTACHMENT_MAX_BYTES);
+    const maxUploadBytes = Number.isFinite(configuredMaxBytes) && configuredMaxBytes > 0
+      ? Math.min(configuredMaxBytes, MAX_ASSISTANT_ATTACHMENT_UPLOAD_BYTES)
+      : MAX_ASSISTANT_ATTACHMENT_UPLOAD_BYTES;
     const uploaded = [];
     for (const [index, file] of files.entries()) {
       const filename = sanitizeAttachmentFilename(file.name, `attachment-${index + 1}`);
       const mimeType = normalizeAssistantAttachmentMimeType(file, filename);
       const kind = classifyAssistantUploadKind(filename, mimeType);
+      // A plan that takes photos only takes the formats the model can read.
+      if (photosOnly && (kind !== "image" || !/^image\/(png|jpeg|webp|gif)$/i.test(mimeType))) {
+        return c.json(
+          { ok: false, error: `${filename} can't be sent here. Chat takes photos (JPEG, PNG, WebP or GIF).` },
+          400,
+        );
+      }
       if (!kind) {
         return c.json(
           {
@@ -402,11 +415,11 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
           400,
         );
       }
-      if (file.size > MAX_ASSISTANT_ATTACHMENT_UPLOAD_BYTES) {
+      if (file.size > maxUploadBytes) {
         return c.json(
           {
             ok: false,
-            error: `${filename} is larger than ${formatByteLimit(MAX_ASSISTANT_ATTACHMENT_UPLOAD_BYTES)}`,
+            error: `${filename} is larger than ${formatByteLimit(maxUploadBytes)}`,
           },
           400,
         );
@@ -444,15 +457,23 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
           new Date().toISOString().slice(0, 10),
           `${id}-${filename}`,
         ].join("/");
-        await c.env.SITE_ASSETS.put(storageKey, await file.arrayBuffer(), {
-          httpMetadata: { contentType: mimeType },
-          customMetadata: {
-            ownerId,
-            threadId: threadId || "",
-            filename,
-            kind,
-          },
-        });
+        try {
+          await c.env.SITE_ASSETS.put(storageKey, await file.arrayBuffer(), {
+            httpMetadata: { contentType: mimeType },
+            customMetadata: {
+              ownerId,
+              threadId: threadId || "",
+              filename,
+              kind,
+            },
+          });
+        } catch (error) {
+          // Storage with a size limit (the hosted free runtime) says so in words the owner can act on.
+          if ((error as { code?: unknown } | null)?.code === "storage_full") {
+            return c.json({ ok: false, error: (error as Error).message, code: "storage_full" }, 413);
+          }
+          throw error;
+        }
       }
 
       try {
@@ -716,6 +737,7 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
       newsCard: metadata.newsCard || undefined,
       newsServingId: metadata.newsServingId || undefined,
       homeCard: metadata.homeCard || undefined,
+      peopleResult: metadata.peopleResult || undefined,
       suggestedReplies: metadata.suggestedReplies.length ? metadata.suggestedReplies : undefined,
       attachments: metadata.attachments.length ? metadata.attachments : undefined,
     };
@@ -762,15 +784,16 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
     newsCard: AgentNewsCard | null;
     newsServingId: string | null;
     homeCard: AgentHomeCard | null;
+    peopleResult: Record<string, unknown> | null;
     suggestedReplies: string[];
     attachments: AssistantAttachmentAuditManifestItem[];
   } {
     if (!metadataJson)
-      return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, suggestedReplies: [], attachments: [] };
+      return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, peopleResult: null, suggestedReplies: [], attachments: [] };
     try {
       const parsed = JSON.parse(metadataJson) as unknown;
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, suggestedReplies: [], attachments: [] };
+        return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, peopleResult: null, suggestedReplies: [], attachments: [] };
       }
       const metadata = parsed as Record<string, unknown>;
       const cards = metadata.actionCards;
@@ -795,11 +818,12 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
         newsCard: metadata.runtime === "agent" ? readAgentNewsCard(metadata.newsCard) : null,
         newsServingId: metadata.runtime === "agent" ? readAgentNewsServingId(metadata.newsServingId) : null,
         homeCard: metadata.runtime === "agent" ? readAgentHomeCard(metadata.homeCard) : null,
+        peopleResult: metadata.runtime === "agent" ? readAgentPeopleResult(metadata.peopleResult) : null,
         suggestedReplies: metadata.runtime === "agent" ? readSuggestedReplies(metadata.suggestedReplies) : [],
         attachments: createAssistantAttachmentAuditManifest(attachments),
       };
     } catch {
-      return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, suggestedReplies: [], attachments: [] };
+      return { actionCards: [], targetPresentation: null, imageAction: null, siteAction: null, allowanceNotice: null, emailDraft: null, messageDraft: null, newsCard: null, newsServingId: null, homeCard: null, peopleResult: null, suggestedReplies: [], attachments: [] };
     }
   }
 

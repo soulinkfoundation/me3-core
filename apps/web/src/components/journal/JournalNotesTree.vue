@@ -298,6 +298,12 @@ onBeforeUnmount(() => {
   border-radius: var(--ui-radius-sm, 8px);
 }
 
+/* The row's actions sit in their own stacking context (they are transformed), so the row with an open
+   menu is lifted above the rows after it; otherwise those rows paint over the menu. */
+.notes-tree__row.is-menu-open {
+  z-index: 30;
+}
+
 /* One guide line per level, under the chevron of the row it belongs to. */
 .notes-tree__head::before,
 .notes-tree__row::before,

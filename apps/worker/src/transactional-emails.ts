@@ -674,11 +674,12 @@ async function sendWorkflowEmail(
 function formatBookingTime(value: string, timezone: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat("en", {
-    dateStyle: "full",
-    timeStyle: "short",
-    timeZone: timezone || "UTC",
+  // The zone is named: the guest may not be in the timezone the offer is published in.
+  const format = (timeZone: string) => new Intl.DateTimeFormat("en", {
+    weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", timeZone, timeZoneName: "short",
   }).format(date);
+  try { return format(timezone || "UTC"); }
+  catch { return format("UTC"); }
 }
 
 function formatPaymentLine(

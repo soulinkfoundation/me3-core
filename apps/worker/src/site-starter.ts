@@ -3,7 +3,7 @@
 // The draft is the site's source (`src/me.json`, `src/about.md`): the same files the site editor
 // and web wizard read, so Edit on the draft card opens the real thing. Drafting never touches the
 // published files or `published_at`; publishing runs the one shared pipeline in site-publish.ts.
-import { headlineTrade, normalizeSiteTheme, siteThemes, generateSiteHtml, type Me3SiteProfile, type SiteThemeId } from "@me3-core/site-renderer";
+import { headlineTrade, publicTrade, normalizeSiteTheme, siteThemes, generateSiteHtml, type Me3SiteProfile, type SiteThemeId } from "@me3-core/site-renderer";
 import { validateProfile } from "me3-protocol";
 import { readOwnerMission, saveOwnerMission } from "@me3-core/plugin-mission-control";
 import { buildPublicMe3Profile } from "./public-me-profile";
@@ -295,6 +295,33 @@ export async function publishStarterSite(env: Env, ownerId: string): Promise<{ u
     searchQuery: starterSearchQuery(headline, profile.location || "", offers),
     hasPhoto: Boolean(text(profile.avatar, 2000)),
   };
+}
+
+/**
+ * "What you do" is one line, kept in the personal site's me.json as `trade`. News setup and the site
+ * editor both write it there, so a change in either shows in the other and in the network listing.
+ * A live site is published again from source, as the logo does; a draft only has its source changed.
+ * Returns false when there is no site source to write (the free plan's page keeps News's own copy).
+ */
+export async function setSiteTrade(env: Env, ownerId: string, trade: string | null): Promise<boolean> {
+  const site = await getOwnerProfileSite(env, ownerId);
+  if (!site) return false;
+  const source = await getSiteFileText(env, site.id, "src/me.json");
+  if (!source) return false;
+  let profile: unknown;
+  try { profile = JSON.parse(source); } catch { return false; }
+  if (!profile || typeof profile !== "object" || Array.isArray(profile)) return false;
+  const current = profile as Record<string, unknown>;
+  const next = trade ? publicTrade({ trade }) : undefined;
+  if ((typeof current.trade === "string" ? current.trade : undefined) === next) return true;
+  const { trade: _old, ...rest } = current;
+  await writeSourceFiles(env, site, { "me.json": JSON.stringify(next ? { ...rest, trade: next } : rest, null, 2) });
+  if (site.published_at) {
+    const manifest = (await loadPublishManifest(env, site.id)) || createEmptyPublishManifest();
+    const result = await publishSiteFromSource(env, site, manifest);
+    if (result.networkProfile) await syncPublishedProfile(env, site, result.networkProfile);
+  }
+  return true;
 }
 
 /** The draft card's swatches save straight to the source, so Edit and Publish see the same look. */

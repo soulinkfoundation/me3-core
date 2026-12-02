@@ -9,7 +9,7 @@ export const PAYMENT_HOW_IT_WORKS = "You pay on your own device. ME3 does not ch
 export const NETWORK_PAYMENT_HOW_IT_WORKS = "After you approve, ME3 asks the seller to hold it for 15 minutes and gives you their secure checkout. You pay on your own device; ME3 never sees your card details.";
 
 export type PaymentStatus = "proposed" | "declined" | "handed_over" | "paid" | "not_paid";
-export type PaymentItem = { name: string; quantity: number; options?: string | null };
+export type PaymentItem = { name: string; quantity: number; options?: string | null; images?: string[] };
 export type PaymentReceipt = {
   amount: string; currency: string; orderReference: string | null; paidAt: string | null;
   source: string; mismatch: boolean; ownerConfirmed: boolean; recordedAt?: string; updatedAt?: string;
@@ -19,6 +19,8 @@ export type PaymentNetwork = {
   seller: { name: string; handle: string | null; profileId: string | null };
   offering: { id: string; kind: string; title: string };
   slot: { start: string; end: string | null; timezone: string | null } | null;
+  /** Every line; more than one when a single checkout covers several offerings from the seller. */
+  lines?: Array<{ offering: { id: string; kind: string; title: string }; slot: { start: string; end: string | null; timezone: string | null } | null; quantity: number }>;
   quantity: number; sharesWith: { name: string; email: string };
   checkoutStatus: "not_started" | "pending" | "paid" | "expired" | "cancelled" | "price_changed" | "unavailable" | "agent_checkout_off" | string;
   payUrl: string | null; expiresAt: string | null; livePrice: { amount: string; currency: string } | null;
@@ -40,10 +42,14 @@ export type PaymentApprovalLike = { id: string; threadId?: string; status?: stri
 export type PaymentApprovalView = {
   approvalId: string; threadId: string | null; proposalId: string; pending: boolean;
   merchantName: string; merchantHref: string | null; merchantHost: string | null; purpose: string;
-  items: Array<{ name: string; quantity: number; options: string | null }>;
+  /** images: the seller's https photos for that line, cover first; empty for older sellers. */
+  items: Array<{ name: string; quantity: number; options: string | null; images: string[] }>;
   amount: string; currency: string; total: string; refundPolicy: string | null;
   checkoutHref: string | null; checkoutHost: string | null; checkoutWarning: string | null;
-  remainingLimit: string | null; howItWorks: string;
+  remainingLimit: string | null;
+  /** True when this payment leaves under a quarter of the 30-day limit, so the limit is worth showing up front. */
+  limitLow: boolean;
+  howItWorks: string;
   /** Present for purchases from another ME3 site. */
   network: { sellerName: string; slotLabel: string | null; sharesNotice: string; sharesWith: string | null } | null;
 };
@@ -61,7 +67,8 @@ const host = (url: URL | null) => url ? url.hostname.replace(/^www\./, "") : nul
 export function formatPaymentMoney(amount: string | number, currency: string): string {
   const value = Number(amount);
   if (!Number.isFinite(value)) return `${amount} ${currency}`;
-  try { return new Intl.NumberFormat(undefined, { style: "currency", currency }).format(value); }
+  // One format everywhere ("$50.00", "€12.00"), so a card, its rows and Chat never disagree.
+  try { return new Intl.NumberFormat(undefined, { style: "currency", currency, currencyDisplay: "narrowSymbol" }).format(value); }
   catch { return `${amount} ${currency}`; }
 }
 
@@ -84,7 +91,8 @@ export function paymentApprovalView(approval: PaymentApprovalLike): PaymentAppro
     purpose: text(card.purpose),
     items: (Array.isArray(card.items) ? card.items : []).map(item => {
       const raw = record(item);
-      return { name: text(raw.name), quantity: typeof raw.quantity === "number" ? raw.quantity : 1, options: text(raw.options) || null };
+      const images = (Array.isArray(raw.images) ? raw.images : []).map(text).filter(src => src.startsWith("https://")).slice(0, 6);
+      return { name: text(raw.name), quantity: typeof raw.quantity === "number" ? raw.quantity : 1, options: text(raw.options) || null, images };
     }),
     amount, currency, total: formatPaymentMoney(amount, currency), refundPolicy: text(card.refundPolicy) || null,
     checkoutHref: checkoutUrl?.toString() ?? null, checkoutHost,
@@ -92,6 +100,7 @@ export function paymentApprovalView(approval: PaymentApprovalLike): PaymentAppro
       ? `The checkout link opens ${checkoutHost ?? "another site"}, not ${merchantHost ?? "the merchant's site"}. Check it is the merchant's payment page before you pay.`
       : null,
     remainingLimit: remaining && monthly ? `${formatPaymentMoney(remaining, limitCurrency)} left of your ${formatPaymentMoney(monthly, limitCurrency)} 30-day limit` : null,
+    limitLow: Boolean(remaining && monthly && limitCurrency === currency && Number(remaining) - Number(amount) < Number(monthly) / 4),
     // The line is fixed product copy, so it shows even if a card omits it.
     howItWorks: network ? NETWORK_PAYMENT_HOW_IT_WORKS : PAYMENT_HOW_IT_WORKS,
     network: network ? {
@@ -119,7 +128,7 @@ export function paymentHandOver(payment: PaymentRecord): { openUrl: string; inst
   if (payment.status !== "handed_over") return null;
   if (payment.network) {
     const payUrl = payment.network.checkoutStatus === "pending" ? safeHttpsUrl(payment.network.payUrl) : null;
-    if (!payUrl) return null;
+    if (!payUrl || paymentHoldExpired(payment)) return null;
     const until = payment.network.expiresAt ? paymentTime(payment.network.expiresAt) : "";
     return { openUrl: payUrl.toString(), instructions: `Open ${payment.network.seller.name}'s secure checkout on your own device and pay ${formatPaymentMoney(payment.amount, payment.currency)}.${until ? ` It's held for you until ${until}.` : ""} ME3 does not charge you.` };
   }
@@ -157,12 +166,20 @@ export function paymentDisplayStatus(payment: PaymentRecord): string {
   return paymentStatusLabel(payment.status);
 }
 
+/** A seller hold past its time, before the background check has caught up. Nothing can be paid on it. */
+export function paymentHoldExpired(payment: PaymentRecord, now = Date.now()): boolean {
+  const network = payment.network;
+  if (!network || network.checkoutStatus !== "pending" || !network.expiresAt) return false;
+  const until = paymentTimestamp(network.expiresAt);
+  return until !== null && until <= now;
+}
+
 /** What happened at the seller for a network purchase, in the owner's words. */
 export function paymentNetworkNote(payment: PaymentRecord): string | null {
   const network = payment.network;
   if (!network) return null;
   switch (network.checkoutStatus) {
-    case "pending": return network.expiresAt ? `Held until ${paymentTime(network.expiresAt)}` : "Held for you";
+    case "pending": return paymentHoldExpired(payment) ? "Hold expired · nothing bought" : network.expiresAt ? `Held until ${paymentTime(network.expiresAt)}` : "Held for you";
     case "paid": return network.calendarEventId ? "Paid · in your calendar" : "Paid · receipt from the seller";
     case "expired": return "Hold expired · nothing bought";
     case "price_changed": return network.livePrice ? `Price changed to ${formatPaymentMoney(network.livePrice.amount, network.livePrice.currency)} · nothing bought` : "Price changed · nothing bought";
@@ -229,4 +246,29 @@ export function paymentTimestamp(value: string | null | undefined): number | nul
 export function paymentDate(value: string | null | undefined): string {
   const time = paymentTimestamp(value);
   return time === null ? "" : new Date(time).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+/**
+ * Pending payment cards that a newer pending card replaces: same seller, and every item is
+ * on the newer card. Approving both would buy the same thing twice. `approvals` is oldest first.
+ */
+export function supersededPaymentApprovals(approvals: PaymentApprovalLike[]): Set<string> {
+  const views = approvals.map((approval, at) => ({ id: approval.id, view: paymentApprovalView(approval), at }))
+    .filter((entry): entry is { id: string; view: PaymentApprovalView; at: number } => Boolean(entry.view));
+  const key = (name: string) => name.trim().toLowerCase();
+  const replaced = new Set<string>();
+  for (const older of views) {
+    const items = older.view.items.map(item => key(item.name));
+    if (!items.length) continue;
+    const newer = views.find(other => other.id !== older.id && other.at > older.at
+      && key(other.view.merchantName) === key(older.view.merchantName)
+      && items.every(item => other.view.items.some(line => key(line.name) === item)));
+    if (newer) replaced.add(older.id);
+  }
+  return replaced;
+}
+
+/** A network purchase the seller has closed as expired: Chat already says so in a message. */
+export function paymentExpiryAnnounced(payment: PaymentRecord): boolean {
+  return payment.network?.checkoutStatus === "expired";
 }

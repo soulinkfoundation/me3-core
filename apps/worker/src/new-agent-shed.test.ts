@@ -43,7 +43,7 @@ function fixture(shed: boolean) {
     calls.push(tool);
     if (tool === "core_memory_ops") {
       memoryInputs.push(String(request.messages?.at(-1)?.content));
-      return { choices: [{ message: { content: "", tool_calls: [{ id: "m", type: "function", function: { name: "core_memory_ops", arguments: JSON.stringify({ ops: [{ op: "add", kind: "preference", body: "Owner prefers tea.", importance: 3, sensitive: false }] }) } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 50, completion_tokens: 5 } };
+      return { choices: [{ message: { content: "", tool_calls: [{ id: "m", type: "function", function: { name: "core_memory_ops", arguments: JSON.stringify({ ops: [{ op: "add", kind: "preference", body: "Owner prefers tea.", ownerWords: "I like tea", importance: 3, sensitive: false }] }) } }] }, finish_reason: "tool_calls" }], usage: { prompt_tokens: 50, completion_tokens: 5 } };
     }
     return { choices: [{ message: { content: "Noted." }, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 10 } };
   };

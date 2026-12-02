@@ -760,9 +760,12 @@ export function registerSiteRoutes(app: AppHono, deps: OwnerRouteDeps) {
     const site = await getSiteForOwner(c.env, ownerId, c.req.param("username"));
     if (!site) return c.json({ error: "Site not found or unauthorized" }, 404);
 
-    const body = await c.req
-      .json<{ confirmed?: unknown; statementVersion?: unknown }>()
-      .catch((): { confirmed?: unknown; statementVersion?: unknown } => ({}));
+    type AttestBody = { confirmed?: unknown; statementVersion?: unknown; subscriberIds?: unknown };
+    const body = await c.req.json<AttestBody>().catch((): AttestBody => ({}));
+    const subscriberIds = Array.isArray(body.subscriberIds)
+      ? [...new Set(body.subscriberIds.filter((id): id is number => Number.isSafeInteger(id) && id > 0))].slice(0, 100)
+      : null;
+    if (subscriberIds && !subscriberIds.length) return c.json({ error: "No subscribers chosen" }, 400);
     if (
       body.confirmed !== true ||
       body.statementVersion !== MARKETING_PERMISSION_ATTESTATION_VERSION
@@ -792,9 +795,9 @@ export function registerSiteRoutes(app: AppHono, deps: OwnerRouteDeps) {
            AND unsubscribed_at IS NULL
            AND marketing_status = 'pending'
            AND marketing_permission_method IS NULL
-           AND delivery_status = 'deliverable'`,
+           AND delivery_status = 'deliverable'${subscriberIds ? ` AND id IN (${subscriberIds.map(() => "?").join(", ")})` : ""}`,
       )
-        .bind(attestedAt, evidence, site.id)
+        .bind(attestedAt, evidence, site.id, ...(subscriberIds || []))
         .run();
 
       return c.json({
@@ -882,10 +885,17 @@ export function registerSiteRoutes(app: AppHono, deps: OwnerRouteDeps) {
       const page = Math.max(1, Number.parseInt(c.req.query("page") || "1", 10));
       const limit = Math.min(100, Math.max(1, Number.parseInt(c.req.query("limit") || "50", 10)));
       const offset = (page - 1) * limit;
-      const countResult = await c.env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM subscribers WHERE site_id = ? AND unsubscribed_at IS NULL",
-      )
-        .bind(site.id)
+      const search = (c.req.query("q") || "").trim().slice(0, 200);
+      let where = "site_id = ? AND unsubscribed_at IS NULL";
+      const bindings: unknown[] = [site.id];
+      if (search) {
+        const pattern = `%${search.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+        where += ` AND (email LIKE ? ESCAPE '\\' OR first_name LIKE ? ESCAPE '\\' OR last_name LIKE ? ESCAPE '\\'
+          OR (COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) LIKE ? ESCAPE '\\')`;
+        bindings.push(pattern, pattern, pattern, pattern);
+      }
+      const countResult = await c.env.DB.prepare(`SELECT COUNT(*) AS count FROM subscribers WHERE ${where}`)
+        .bind(...bindings)
         .first<{ count: number | string | null }>();
       const total = Number(countResult?.count || 0);
       const result = await c.env.DB.prepare(
@@ -893,11 +903,11 @@ export function registerSiteRoutes(app: AppHono, deps: OwnerRouteDeps) {
                 marketing_status, marketing_permission_method, marketing_permission_granted_at,
                 delivery_status
          FROM subscribers
-         WHERE site_id = ? AND unsubscribed_at IS NULL
+         WHERE ${where}
          ORDER BY subscribed_at DESC
          LIMIT ? OFFSET ?`,
       )
-        .bind(site.id, limit, offset)
+        .bind(...bindings, limit, offset)
         .all<DbSubscriber>();
 
       return c.json({

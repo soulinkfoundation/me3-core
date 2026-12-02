@@ -93,6 +93,12 @@ describe("Soulink directory bridge", () => {
           url: "https://aoife.example/services/event-photo",
           durationMinutes: 120,
           price: { amount: "450", currency: "EUR" },
+        }, {
+          type: "product",
+          id: "product:prints",
+          title: "Prints",
+          price: { amount: "30", currency: "EUR" },
+          images: ["https://aoife.example/files/products/print.jpg", "http://aoife.example/insecure.jpg", 42],
         }],
         reasons: ["Offers Event photography"],
         indexedAt: "2026-08-19T12:00:00.000Z",
@@ -110,8 +116,9 @@ describe("Soulink directory bridge", () => {
       profileId: "profile-aoife",
       name: "Aoife Lens",
       location: { label: "Galway, Ireland", countryCode: "IE" },
-      offerings: [{ type: "service", title: "Event photography" }],
+      offerings: [{ type: "service", title: "Event photography" }, { type: "product", images: ["https://aoife.example/files/products/print.jpg"] }],
     });
+    expect(result.results[0].offerings[0]).not.toHaveProperty("images");
     expect(result.results[0].location).not.toHaveProperty("latitude");
   });
 

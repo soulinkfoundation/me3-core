@@ -25,12 +25,6 @@ export const SOCIAL_TABS: ReadonlyArray<{ id: SocialTab; label: string }> = [
 /** The accounts the owner can connect, in the order the accounts sheet shows them. */
 export type SocialNetwork = "x" | "linkedin" | "instagram" | "facebook" | "youtube" | "tiktok";
 
-/**
- * TikTok only lets an app post publicly for everyone once it passes TikTok's app review (me3-0fz).
- * Until then only owners who already connected TikTok see it; flip this when review is approved.
- */
-export const TIKTOK_OPEN_TO_ALL = false;
-
 export const SOCIAL_NETWORKS: ReadonlyArray<{
   id: SocialNetwork;
   label: string;
@@ -50,12 +44,6 @@ export const SOCIAL_NETWORKS: ReadonlyArray<{
   { id: "tiktok", label: "TikTok", mark: "♪", note: "Posts a video to your TikTok profile" },
 ];
 
-/** Networks the accounts sheet offers: TikTok only once it's open to all, or already connected. */
-export function connectableNetworks(accounts: SocialAccountRow[]): typeof SOCIAL_NETWORKS {
-  return SOCIAL_NETWORKS.filter(
-    (network) => network.id !== "tiktok" || TIKTOK_OPEN_TO_ALL || accountsFor("tiktok", accounts).length > 0,
-  );
-}
 
 export const YOUTUBE_TITLE_LIMIT = 100;
 

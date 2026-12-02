@@ -211,6 +211,9 @@ describe("the buyer's journey on a published site", () => {
     expect(html).toContain("https://paypal.me/kieran/60EUR");
     expect(html).toContain("Opens PayPal with €60.00 filled in");
     expect(html).toContain("https://revolut.me/kieran");
+    // Each way to pay names its kind, so the page can put the one used last time first.
+    expect(html).toContain('data-method="paypal"');
+    expect(html).toContain("me3_pay_method");
     expect(html).toContain("Opens Revolut. Enter €60.00 and add the reference");
     expect(html).toContain("Opens Wise with €60.00 and the reference filled in");
     expect(html).toContain("IE29 AIBK 9311 5212 3456 78");
@@ -436,6 +439,7 @@ describe("an offer that lets the buyer choose how to pay", () => {
     const body = (await response.json()) as Record<string, any>;
     expect(response.status, JSON.stringify(body)).toBe(200);
     expect(database.raw.prepare("SELECT payment_status, quantity, suggested_amount FROM bookings").get()).toEqual({ payment_status: "pending", quantity: 2, suggested_amount: 6000 });
+    expect(body.booking).toMatchObject({ paymentStatus: "pending", amountDue: 6000 });
     expect((await details(body.payUrl)).payment).toMatchObject({ kind: "event", amountCents: 6000 });
   });
 

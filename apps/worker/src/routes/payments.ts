@@ -1,9 +1,15 @@
-import { refreshNetworkPurchase } from "../agent-network-commerce";
-import { PaymentError, getPayment, getPaymentLimits, listPayments, markPaymentNotPaid, recordPaymentReceipt, savePaymentLimits } from "../agent-payments";
+import { receiveNetworkPurchaseNotice, refreshNetworkPurchase } from "../agent-network-commerce";
+import { PAYMENT_FRESH_SIGN_IN_SECONDS, PaymentError, getPayment, getPaymentLimits, listPayments, markPaymentNotPaid, recordPaymentReceipt, savePaymentLimits } from "../agent-payments";
 import type { AppContext, AppHono, OwnerRouteDeps } from "../http/types";
 
 /** Owner-facing payments: history, receipts and spend limits. ME3 never charges from these routes. */
 export function registerPaymentRoutes(app: AppHono, deps: OwnerRouteDeps) {
+  // Public: a seller says one of this owner's network checkouts settled. The token in the
+  // address is the only way in, the body is ignored, and ME3 asks the seller itself before recording anything.
+  app.post("/api/network-purchases/:id/notify/:token", async c => {
+    const known = await receiveNetworkPurchaseNotice(c.env, c.req.param("id"), c.req.param("token"));
+    return known ? c.body(null, 204) : c.json({ error: "Not found" }, 404);
+  });
   app.use("/api/payments/*", async (c, next) => {
     const owner = await deps.requireOwner(c); if (!owner) return deps.unauthorized(c);
     c.header("Cache-Control", "private, no-store");
@@ -22,6 +28,12 @@ export function registerPaymentRoutes(app: AppHono, deps: OwnerRouteDeps) {
   app.get("/api/payments", c => handle(c, async () => listPayments(c.env, await owner(c), { status: c.req.query("status"), limit: Number(c.req.query("limit")) || undefined })));
   app.get("/api/payments/limits", c => handle(c, async () => ({ limits: await getPaymentLimits(c.env, await owner(c), c.req.query("currency") || "EUR") })));
   app.put("/api/payments/limits", c => handle(c, async () => ({ limits: await savePaymentLimits(c.env, await owner(c), await c.req.json().catch(() => ({}))) })));
+  // Whether this web session can approve a payment now, so the card can ask for a sign-in before Approve.
+  app.get("/api/payments/approval-auth", c => handle(c, async () => {
+    const issuedAt = await deps.ownerSessionIssuedAt?.(c) ?? null;
+    if (issuedAt == null) return { signInNeeded: false };
+    return { signInNeeded: Math.floor(Date.now() / 1000) - issuedAt > PAYMENT_FRESH_SIGN_IN_SECONDS };
+  }));
   app.get("/api/payments/:id", c => handle(c, async () => getPayment(c.env, await owner(c), c.req.param("id"))));
   // The owner confirms or corrects what was actually paid; this overrides an email-derived receipt.
   app.post("/api/payments/:id/receipt", c => handle(c, async () => {

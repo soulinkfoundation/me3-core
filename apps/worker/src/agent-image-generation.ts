@@ -77,6 +77,9 @@ export function createAgentImageGenerationServices(env: Env, ownerId: string): A
       if (!receipt || receiptArgs?.prompt?.trim() !== prompt) throw new Error("Image tool receipt does not match this request");
       if (edit && ((receiptArgs.attachmentId ?? null) !== (edit.attachmentId ?? null) || JSON.stringify(receiptArgs.region ?? null) !== JSON.stringify(edit.region ?? null))) throw new Error("Image tool receipt does not match this request");
       if (!env.AI || !env.SITE_ASSETS) throw new Error("Private image generation provider or storage is unavailable");
+      // A plan with a monthly allowance of made images (the hosted free runtime) answers in its own words.
+      const refusal = toolName === "core_images_generate" && env.ME3_IMAGE_ALLOWANCE ? await env.ME3_IMAGE_ALLOWANCE.check() : null;
+      if (refusal) return { status: "failed", error: refusal };
       const route = (await getAiSettings(env, ownerId)).defaults.image_generation;
       let model = route.model;
       if (route.providerId === "openai") model = model.startsWith("openai/") ? model : `openai/${model}`;
@@ -154,6 +157,7 @@ export function createAgentImageGenerationServices(env: Env, ownerId: string): A
         throw error;
       }
       operation = completed;
+      if (toolName === "core_images_generate") await Promise.resolve(env.ME3_IMAGE_ALLOWANCE?.used()).catch(error => console.error("Image allowance count failed", error));
       return { status: "complete", operationId: id, action };
     } catch (error) {
       if (ownsAdmission && operation && operation.status !== "complete") {

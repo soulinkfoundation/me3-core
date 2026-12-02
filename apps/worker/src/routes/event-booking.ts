@@ -1,3 +1,4 @@
+import { settleAgentCheckoutForSession } from "../agent-commerce";
 import { requestCountry } from "../../../../shared/regional-pricing";
 import Stripe from "stripe";
 import {
@@ -11,6 +12,7 @@ import {
   normalizeSiteCheckoutReturnUrl,
   normalizeShortText,
   type CoreBookIntent,
+  AWAITING_PAYMENT,
 } from "../booking";
 import { BOOKING_PAYMENTS_UNAVAILABLE_MESSAGE, resolveCheckoutProvider } from "../booking-checkout";
 import { getManagedCommerceBridgeConfig } from "../commerce-bridge";
@@ -224,6 +226,7 @@ export function registerEventBookingRoutes(app: AppHono) {
         : await retrieveManagedEventCheckout(c.env, sessionId);
       const result = await finalizePaidEventBookingCheckout(c.env, site, session);
       if ("error" in result) return c.json({ error: result.error }, result.status as any);
+      await settleAgentCheckoutForSession(c.env, site, sessionId);
       return c.json(result);
     } catch (error) {
       console.error("Event booking completion failed:", error);
@@ -312,7 +315,12 @@ function serializeEventBooking(booking: {
   ends_at: string;
   quantity?: number | null;
   status: string;
+  payment_status?: string | null;
+  suggested_amount?: number | null;
+  currency?: string | null;
 }) {
+  // A pay-directly event booking is held, not booked: say so the way one-to-one bookings do.
+  const awaitingPayment = booking.payment_status === AWAITING_PAYMENT;
   return {
     id: booking.id,
     offerId: booking.offer_id,
@@ -321,5 +329,8 @@ function serializeEventBooking(booking: {
     endsAt: booking.ends_at,
     quantity: booking.quantity || 1,
     status: booking.status,
+    paymentStatus: booking.payment_status || "not_required",
+    amountDue: awaitingPayment ? booking.suggested_amount ?? null : null,
+    currency: booking.currency ?? null,
   };
 }

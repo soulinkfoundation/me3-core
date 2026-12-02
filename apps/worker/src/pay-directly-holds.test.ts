@@ -390,6 +390,17 @@ describe("an unpaid held booking", () => {
     expect(await run(2 * DAY + HOUR)).toMatchObject({ reminded: 0 });
     await expect(remindWaitingBuyer(env, "other", ref, at(HOUR))).rejects.toMatchObject({ status: 404 });
   });
+
+  it("tells the buyer the time in the offer's timezone, named, not the owner's own", async () => {
+    // The owner lives in California; the offer is published in UTC, which is what the buyer booked in.
+    database.raw.prepare("UPDATE owner_profile SET timezone = 'America/Los_Angeles' WHERE id = 'owner'").run();
+    const booking = await heldCall();
+    await remindWaitingBuyer(env, "owner", reference(booking.id)!.reference, at(HOUR));
+    const sent = JSON.stringify(emailsTo("ada@example.invalid").at(-1));
+    const startsUtc = new Intl.DateTimeFormat("en", { hour: "numeric", minute: "2-digit", timeZone: "UTC" }).format(new Date(booking.starts_at));
+    expect(sent).toContain(`${startsUtc} UTC`);
+    expect(sent).not.toMatch(/P[SD]T/);
+  });
 });
 
 describe("a booking whose buyer says they have paid", () => {

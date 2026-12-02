@@ -59,7 +59,8 @@ describe("free plan app polish", () => {
 
   it("tells the agent what the free plan leaves out", () => {
     for (const word of ["free", "email", "website", "paid", "upgrade"]) expect(FREE_PLAN_NOTE.toLowerCase(), word).toContain(word);
-    expect(FREE_PLAN_NOTE.length).toBeLessThan(700);
+    expect(FREE_PLAN_NOTE).toContain("5 made images a month");
+    expect(FREE_PLAN_NOTE.length).toBeLessThan(800);
   });
 
   it("stores the token ME3 Cloud issues for its push relay, and replaces it at the next sign-in", async () => {

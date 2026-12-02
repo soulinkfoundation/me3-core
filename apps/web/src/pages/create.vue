@@ -478,6 +478,8 @@ watch(
       <aside v-if="showPreview" class="preview-panel" aria-label="Live site preview">
         <div class="wizard-preview-label"><UiIcon name="Eye" :size="15" />Live preview<button type="button" @click="previewOpen = true">Expand</button></div>
         <GeneratedSitePreview :active-view="previewActiveView || undefined" viewport="mobile" compact />
+        <!-- The Publish step puts its domain card here, under the preview. -->
+        <div id="wizard-preview-extra" class="wizard-preview-extra" />
       </aside>
     </main>
     <GettingPaidSheet :open="gettingPaidOpen" @close="gettingPaidOpen = false" />
@@ -538,6 +540,9 @@ watch(
 .step-content :deep(.handle-input:focus-within) { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
 .preview-panel { position: sticky; top: calc(var(--app-topbar-height) + 16px); min-width: 0; overflow: hidden; }
 .preview-panel :deep(.generated-site-preview) { width: 100%; height: min(680px, calc(100dvh - 230px)); min-height: 240px; border: 0; border-radius: 24px; box-shadow: var(--ui-shadow-md); }
+.wizard-preview-extra :deep(.look-domain) { --domain-callout-margin: 14px 0 0; }
+/* Leave room for the domain card under the preview without pushing it below the fold. */
+.preview-panel:has(.domain-callout) :deep(.generated-site-preview) { height: min(560px, calc(100dvh - 380px)); }
 .wizard-preview-label { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; font-size: 13px; color: var(--ui-text-muted); }
 .wizard-preview-label button { margin-left: auto; min-height: 32px; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .step-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 40px; }

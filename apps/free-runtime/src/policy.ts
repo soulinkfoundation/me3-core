@@ -9,6 +9,9 @@ const FREE_API_PREFIXES = [
   "/api/mission-control", "/api/tasks", "/api/journal", "/api/calendar", "/api/home", "/api/account",
   "/api/quotes", "/api/gratitude", "/api/push", "/api/config", "/api/navigation-features",
   "/api/messaging",
+  // Reminders the apps set from Calendar and games. Nothing else under /api/agent is free: approvals is
+  // listed above, and agent dispatch and the rest stay paid.
+  "/api/agent/reminders",
   // People: the contacts list, add, edit, star, import from the phone, last in touch. They live in the
   // user's own database, so they cost nothing to offer.
   "/api/contacts",
@@ -17,16 +20,20 @@ const FREE_API_PREFIXES = [
 // came from this ME3, and contacts sync (messaging finds people through it). Invite links, bookings and the
 // Soulink assistant chat (agent dispatch, which would run the model outside the free allowance) stay paid.
 const FREE_SOULINK_PATHS = ["/api/soulink/setup", "/api/soulink/status", "/api/soulink/disconnect", "/api/soulink/provision/verify", "/api/soulink/contacts/sync"];
-const NEWS_API_PREFIXES = ["/api/news", "/api/soup"];
-// Inside an allowed area but not free: chat attachments need storage. Subscribed calendars (a private
-// iCal link, or Google and Outlook connected through ME3 Cloud) are free: they live in the user's own database.
-const BLOCKED_API_PREFIXES = ["/api/assistant/attachments"];
+// News, plus the public page ME3 Cloud returns to after Connect YouTube (news-youtube.ts).
+const NEWS_API_PREFIXES = ["/api/news", "/api/soup", "/api/news-connect/youtube/callback"];
+// Inside an allowed area but not free. Chat photos are free (/api/assistant/attachments): Core takes photos
+// only and the user's own storage caps their size (free-user.ts). Subscribed calendars (a private iCal link,
+// or Google and Outlook connected through ME3 Cloud) are free: they live in the user's own database.
+const BLOCKED_API_PREFIXES: string[] = [];
 
 const FREE_EMPTY_LISTS = ["/api/sites"];
 
 const FREE_TOOL_PREFIXES = [
   "core_calendar_", "core_cards_", "core_contacts_", "core_conversations_", "core_docs_", "core_journal_", "core_memory_", "core_messages_", "core_mission_",
   "core_owner_", "core_quotes_", "core_reminders_", "core_targets_", "core_tools_",
+  // Made images, within the monthly allowance (FREE_MADE_IMAGES_PER_MONTH). Editing a photo stays paid.
+  "core_images_generate",
 ];
 
 const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
@@ -101,8 +108,8 @@ export function freePluginList<T extends { plugins?: { id: string }[] }>(body: T
 
 /** Added to the agent's system prompt on the free runtime. */
 export const FREE_PLAN_NOTE =
-  "This owner is on the free ME3 plan. It includes this chat, tasks, goals and mission, the journal, the calendar, reminders, Home cards for habits, counters, goals, tasks and reminders, their contacts (People), and messaging contacts linked on Soulink. " +
-  "It does not include ME3's own email, a website or pages, bookings, a shop, Accounts, cards of bookings, money, invoices or enquiries, files, social posting, web research or image generation, and you have no tools for those. " +
+  "This owner is on the free ME3 plan. It includes this chat, reading photos sent in chat, up to 5 made images a month, tasks, goals and mission, the journal, the calendar, reminders, Home cards for habits, counters, goals, tasks and reminders, their contacts (People), and messaging contacts linked on Soulink. " +
+  "It does not include ME3's own email, a website or pages, bookings, a shop, Accounts, cards of bookings, money, invoices or enquiries, files, social posting, web research or editing photos, and you have no tools for those. " +
   "If the owner asks for one of them, say in one sentence that it is part of a paid ME3 plan they can upgrade to from the menu, then help with what you can do here. " +
   "Never say you did something you have no tool for.";
 

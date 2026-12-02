@@ -112,7 +112,8 @@ describe("payment approval and hand-over", () => {
   it("requires a recent web sign-in or a device unlock", () => {
     const now = 1_800_000_000;
     expect(paymentApprovalAuth({ channel: "web", sessionIssuedAt: now - 60 }, now)).toMatchObject({ channel: "web" });
-    expect(() => paymentApprovalAuth({ channel: "web", sessionIssuedAt: now - 3600 }, now)).toThrow(/Sign in again/);
+    expect(paymentApprovalAuth({ channel: "web", sessionIssuedAt: now - 12 * 3600 }, now)).toMatchObject({ channel: "web" });
+    expect(() => paymentApprovalAuth({ channel: "web", sessionIssuedAt: now - 25 * 3600 }, now)).toThrow(/Sign in again/);
     expect(() => paymentApprovalAuth({ channel: "web", sessionIssuedAt: null }, now)).toThrow(/Sign in again/);
     expect(paymentApprovalAuth({ channel: "mobile", deviceAuthentication: "biometric" }, now)).toEqual({ channel: "mobile", deviceAuthentication: "biometric" });
     expect(() => paymentApprovalAuth({ channel: "mobile" }, now)).toThrow(/Face ID/);
@@ -217,10 +218,20 @@ describe("payment routes", () => {
     return store.requestApproval("key", { id: "call", name: PAYMENT_PROPOSE_TOOL, arguments: deposit }, { title: "Approve payment", summary: "50.00 EUR", proposalId: proposal.id, proposalHash: proposal.proposalHash });
   }
 
+  it("tells the card up front whether a sign-in is due", async () => {
+    const { env } = fixture();
+    const now = Math.floor(Date.now() / 1000);
+    const read = async (issuedAt: number | null) => (await app(env, issuedAt).request("/api/payments/approval-auth")).json();
+    expect(await read(now - 25 * 3600)).toEqual({ signInNeeded: true });
+    expect(await read(now - 3600)).toEqual({ signInNeeded: false });
+    // Apps confirm with Face ID or the passcode instead.
+    expect(await read(null)).toEqual({ signInNeeded: false });
+  });
+
   it("refuses a stale web session and does not resume the agent", async () => {
     const { env, db } = fixture();
     const id = await pendingApproval(env, db as never);
-    const stale = app(env, Math.floor(Date.now() / 1000) - 3600);
+    const stale = app(env, Math.floor(Date.now() / 1000) - 25 * 3600);
     const response = await stale.request(`/api/assistant/approvals/${id}`, { decision: "approved" });
     expect(response.status).toBe(403);
     expect(await response.json()).toMatchObject({ code: "fresh_authentication_required" });

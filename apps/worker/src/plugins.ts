@@ -513,18 +513,6 @@ const MISSION_CONTROL_PLUGIN: CorePluginManifestSummary = {
       auth: "owner",
     },
     {
-      id: "mission.approvals.api",
-      path: "/api/mission-control/approvals",
-      methods: ["GET"],
-      auth: "owner",
-    },
-    {
-      id: "mission.approval.api",
-      path: "/api/mission-control/approvals/:id",
-      methods: ["POST"],
-      auth: "owner",
-    },
-    {
       id: "mission.runs.api",
       path: "/api/mission-control/agent-runs",
       methods: ["GET"],
@@ -1043,6 +1031,19 @@ const AGENT_CHAT_PLUGIN: CorePluginManifestSummary = {
       methods: ["POST"],
       auth: "owner",
     },
+    // Assistant approvals on the paths released mobile builds call.
+    {
+      id: "mission.approvals.api",
+      path: "/api/mission-control/approvals",
+      methods: ["GET"],
+      auth: "owner",
+    },
+    {
+      id: "mission.approval.api",
+      path: "/api/mission-control/approvals/:id",
+      methods: ["POST"],
+      auth: "owner",
+    },
   ],
   uiSlots: [
     {
@@ -1430,17 +1431,12 @@ const SOUP_PLUGIN: CorePluginManifestSummary = {
     { id: "soup.serve", label: "Fetch news from The Human Soup using topic words and a region only" },
   ],
   routes: [
-    { id: "soup.today.api", path: "/api/soup/today", methods: ["GET"], auth: "owner" },
-    { id: "soup.taste.api", path: "/api/soup/taste", methods: ["GET", "PATCH"], auth: "owner" },
-    { id: "soup.serving.api", path: "/api/soup/servings/:id", methods: ["GET"], auth: "owner" },
-    { id: "soup.serving.act.api", path: "/api/soup/servings/:id/act", methods: ["POST"], auth: "owner" },
-    { id: "soup.serve.api", path: "/api/soup/serve", methods: ["POST"], auth: "owner" },
-    // The same handlers under the name owners see; /api/soup/* stays for released iOS and Android apps.
     { id: "news.today.api", path: "/api/news/today", methods: ["GET"], auth: "owner" },
     { id: "news.settings.api", path: "/api/news/settings", methods: ["GET", "PATCH"], auth: "owner" },
     { id: "news.serving.api", path: "/api/news/servings/:id", methods: ["GET"], auth: "owner" },
     { id: "news.serving.act.api", path: "/api/news/servings/:id/act", methods: ["POST"], auth: "owner" },
     { id: "news.build.api", path: "/api/news/build", methods: ["POST"], auth: "owner" },
+    { id: "news.suggest.api", path: "/api/news/suggest", methods: ["POST"], auth: "owner" },
     { id: "news.paper.api", path: "/api/news/papers/:id", methods: ["GET"], auth: "owner" },
     { id: "news.paper.act.api", path: "/api/news/papers/:id/act", methods: ["POST"], auth: "owner" },
     { id: "news.follow.api", path: "/api/news/follow", methods: ["GET"], auth: "owner" },

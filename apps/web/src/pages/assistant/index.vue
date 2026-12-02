@@ -80,6 +80,7 @@ import PersonMessageCard from "../../components/messaging/PersonMessageCard.vue"
 import { useMessagingStore } from "../../stores/messaging";
 import { placePersonCards, readMessageDraft, waitingCards, type AgentMessageDraft, type PersonMessageCard as PersonCard } from "../../utils/messagingCards";
 import ChatPayments from "../../components/payments/ChatPayments.vue";
+import ChatApprovals from "../../components/ChatApprovals.vue";
 import { createTextReveal } from "../../utils/textReveal";
 
 definePage({
@@ -172,6 +173,7 @@ type AgentSandboxResponse = {
   messageDraft?: unknown;
   newsCard?: unknown;
   newsServingId?: string | null;
+  peopleResult?: unknown;
   contentAction?: {
     kind: "previewed" | "saved";
     itemId?: string;
@@ -208,6 +210,7 @@ type AssistantThreadMessage = {
   messageDraft?: unknown;
   newsCard?: unknown;
   newsServingId?: string | null;
+  peopleResult?: unknown;
   siteAction?: AgentSandboxResponse["siteAction"];
   trace?: AgentChatTurnTrace | null;
 };
@@ -536,6 +539,22 @@ function restoreNewsCards(messageId: string, saved: { newsCard?: unknown; newsSe
   if (card && !newsCardByMessage.value[messageId]) newsCardByMessage.value = { ...newsCardByMessage.value, [messageId]: card };
   if (saved.newsServingId && !soupByMessage.value[messageId]) void loadSoupServing(messageId, saved.newsServingId);
 }
+// Person cards are saved with ME3's reply too, so a reload keeps them.
+function restorePeople(messageId: string, saved: { peopleResult?: unknown }) {
+  const people = peopleRows(saved.peopleResult);
+  if (people.length && !peopleByMessage.value[messageId]) peopleByMessage.value = { ...peopleByMessage.value, [messageId]: people };
+}
+// The same people found again (for example while checking out) are shown once, on the first reply.
+const repeatedPeopleMessages = computed(() => {
+  const seen = new Set<string>(), repeated = new Set<string>();
+  for (const message of assistantConsoleMessages.value) {
+    const people = message.id ? peopleByMessage.value[message.id] : undefined;
+    if (!people?.length) continue;
+    const key = people.map(person => person.key).sort().join("|");
+    if (seen.has(key)) repeated.add(message.id!); else seen.add(key);
+  }
+  return repeated;
+});
 const lastNewsCardMessageId = computed(() => [...assistantConsoleMessages.value].reverse().find(message => message.id && newsCardByMessage.value[message.id])?.id ?? null);
 async function readNews() {
   dismissComposer();
@@ -617,8 +636,13 @@ function isFirstAllowanceNotice(index: number): boolean {
     .some((message) => message.allowanceNotice?.resetsOn === resetsOn);
 }
 
+/** The agent's placeholder while a card waits for approval (packages/agent/src/loop.ts). */
+const APPROVAL_PLACEHOLDER = "This action needs your approval before I can continue.";
+// Once decided, the card is gone and the placeholder would stand alone, so only the latest one shows.
 const assistantConsoleMessages = computed(() =>
-  chatMessages.value.filter((message) => message.id !== "assistant-ready"),
+  chatMessages.value.filter((message, index, all) =>
+    message.id !== "assistant-ready" &&
+    !(message.role === "assistant" && message.text?.trim() === APPROVAL_PLACEHOLDER && index < all.length - 1)),
 );
 
 // People's Soulink conversations, as on the phones: placed in the thread by time; on an empty chat only what waits.
@@ -842,7 +866,7 @@ watch(
   },
 );
 let assistantApprovalHistoryRefreshPending = false;
-// Bumped after each turn and thread load so payment approvals in Chat stay current.
+// Bumped after each turn and thread load so approvals in Chat stay current.
 const assistantPaymentsRefresh = ref(0);
 async function refreshAssistantAfterApproval() {
   if (assistantSending.value) { assistantApprovalHistoryRefreshPending = true; return; }
@@ -986,6 +1010,7 @@ function mapAssistantThreadMessages(messages: AssistantThreadMessage[]) {
     };
     if (message.role === "assistant") {
       restoreNewsCards(message.id, message);
+      restorePeople(message.id, message);
       void restoreCardPreview(message.id, message);
       mappedMessage.emailDraftAction = message.emailDraft
         ? createServerAgentChatEmailDraftAction(message, message.emailDraft)
@@ -2665,7 +2690,7 @@ function messageFromUnknown(err: unknown, fallback: string) {
     <main class="assistant-main" aria-label="Assistant console">
       <section class="assistant-console" aria-label="Assistant conversation">
         <PageLoading v-if="landingPending && !siteBuilderMode" label="Opening ME3..." />
-        <HomePanels v-if="!siteBuilderMode" v-show="homeMode && !landingPending" :active="homeMode" ref="homePanels" class="assistant-home" @pointerdown="dismissComposer" @touchmove.passive="dismissComposer" @suggest="homeSuggestion" @ask="homeAsk" @approval-resolved="refreshAssistantAfterApproval" />
+        <HomePanels v-if="!siteBuilderMode" v-show="homeMode && !landingPending" :active="homeMode" ref="homePanels" class="assistant-home" @pointerdown="dismissComposer" @touchmove.passive="dismissComposer" @suggest="homeSuggestion" @ask="homeAsk" />
         <div
           v-show="siteBuilderMode || (!homeMode && !landingPending)"
           ref="assistantScrollerRef"
@@ -3269,7 +3294,7 @@ function messageFromUnknown(err: unknown, fallback: string) {
                 <UiIcon name="RefreshCw" :size="14" />
               </button>
             </div>
-            <ChatPeopleResults v-if="message.id && peopleByMessage[message.id]" :people="peopleByMessage[message.id]" :busy="assistantSending" @book="bookPerson" />
+            <ChatPeopleResults v-if="message.id && peopleByMessage[message.id] && !repeatedPeopleMessages.has(message.id)" :people="peopleByMessage[message.id]" :busy="assistantSending" @book="bookPerson" />
             <section v-if="message.id && soupByMessage[message.id]" class="assistant-soup-bowl" aria-label="Picked for you"><SoupBowl :serving="soupByMessage[message.id]" @act="(action, itemId) => soupAct(message.id!, action, itemId)" /></section>
             <CustomCardPreview v-if="message.id && cardPreviewByMessage[message.id]" :record="cardPreviewByMessage[message.id].record" :is-update="cardPreviewByMessage[message.id].isUpdate" :pinned="Boolean(homePanels?.customCardOnHome(cardPreviewByMessage[message.id].record.card.id))" @add-to-home="addPreviewToHome(cardPreviewByMessage[message.id!].record)" @change="changePreview(cardPreviewByMessage[message.id!].record)" @ask="homeSuggestion" @changed="homePanels?.refreshCards()" />
             <NewsChatCard v-if="message.id && newsCardByMessage[message.id]" class="assistant-news-card" :card="newsCardByMessage[message.id]" :busy="assistantSending" :latest="message.id === lastNewsCardMessageId" @say="submitAssistantText" @time="newsTimeChosen" @read="readNews" />
@@ -3302,6 +3327,14 @@ function messageFromUnknown(err: unknown, fallback: string) {
           />
 
           <ChatPayments
+            v-if="!siteBuilderMode"
+            class="assistant-message assistant-message--assistant"
+            :thread-id="assistantThreadId"
+            :refresh-key="assistantPaymentsRefresh"
+            @decided="refreshAssistantAfterApproval"
+          />
+
+          <ChatApprovals
             v-if="!siteBuilderMode"
             class="assistant-message assistant-message--assistant"
             :thread-id="assistantThreadId"

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 0 160 100"><rect width="160" height="100" fill="#fde9c8"/>
+    <ellipse cx="74" cy="90" rx="46" ry="6" fill="#fffaf0" stroke="#2a1f17" stroke-width="2.5"/>
+    <path d="M106 54 a14 13 0 1 1 0 26" fill="none" stroke="#2a1f17" stroke-width="5"/><path d="M106 54 a14 13 0 1 1 0 26" fill="none" stroke="#d24a2c" stroke-width="2"/>
+    <path d="M44 46 H106 V78 Q106 88 96 88 H54 Q44 88 44 78Z" fill="#d24a2c" stroke="#2a1f17" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M44 52 H106" stroke="#fffaf0" stroke-width="3"/>
+    <polygon points="82,6 66,30 77,30 68,44 94,20 82,20 90,6" fill="#f6c453" stroke="#2a1f17" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M58 40 q-6 -8 0 -16 q6 -8 0 -16" fill="none" stroke="#2a1f17" stroke-width="2" stroke-linecap="round" opacity=".55"/>
+    <path d="M100 38 q-5 -7 0 -14" fill="none" stroke="#2a1f17" stroke-width="2" stroke-linecap="round" opacity=".55"/>
+    <g transform="rotate(-28 132 62)"><rect x="122" y="34" width="10" height="50" fill="#f6c453" stroke="#2a1f17" stroke-width="2.2"/><polygon points="122,84 132,84 127,96" fill="#fffaf0" stroke="#2a1f17" stroke-width="2.2" stroke-linejoin="round"/><rect x="122" y="28" width="10" height="7" fill="#d98aa0" stroke="#2a1f17" stroke-width="2.2"/></g></svg>

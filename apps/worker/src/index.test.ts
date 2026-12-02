@@ -495,6 +495,8 @@ function createEnv(): Env & {
         "commerce_settings",
         "commerce_orders",
         "commerce_direct_payments",
+        "agent_commerce_checkouts",
+        "agent_network_purchases",
         "content_bank_items",
         "financial_entries",
         "social_packages",
@@ -6408,6 +6410,33 @@ describe("ME3 Worker auth", () => {
     expect(response.status).toBe(503);
     expect(payload.ok).toBe(false);
     expect(payload.error).toContain("Assistant attachment storage is not migrated yet");
+  });
+
+  // Failure modes: a photos-only plan (the free runtime) stores a file, a photo the model can't read, or one over
+  // its size; or a full store fails as a server error instead of telling the owner.
+  it("takes only readable photos under the plan's size on a photos-only plan, and says when storage is full", async () => {
+    const env = createEnv();
+    const session = cookieHeader(await bootstrap(env));
+    env.ME3_CHAT_ATTACHMENTS = "photos";
+    env.ME3_CHAT_ATTACHMENT_MAX_BYTES = "8";
+    const put = vi.fn(async () => null);
+    env.SITE_ASSETS = { put } as unknown as R2Bucket;
+    const upload = async (file: File) => {
+      const form = new FormData();
+      form.append("attachments", file);
+      const response = await app.fetch(new Request("http://localhost/api/assistant/attachments", { method: "POST", headers: { Cookie: session }, body: form }), env);
+      return { status: response.status, body: (await response.json()) as { error?: string; code?: string } };
+    };
+    for (const file of [new File(["notes"], "notes.md", { type: "text/markdown" }), new File([new Uint8Array([1])], "photo.heic", { type: "image/heic" })]) {
+      const result = await upload(file);
+      expect(result.status, file.name).toBe(400);
+      expect(result.body.error).toContain("Chat takes photos");
+    }
+    expect((await upload(new File([new Uint8Array(9)], "big.jpg", { type: "image/jpeg" }))).status).toBe(400);
+    expect(put).not.toHaveBeenCalled();
+    expect((await upload(new File([new Uint8Array(8)], "ok.jpg", { type: "image/jpeg" }))).status).toBe(201);
+    put.mockRejectedValueOnce(Object.assign(new Error("Your free ME3 has used its 50 MB of photo space. More space is part of a paid ME3 plan."), { code: "storage_full" }));
+    expect(await upload(new File([new Uint8Array(4)], "full.png", { type: "image/png" }))).toEqual({ status: 413, body: expect.objectContaining({ code: "storage_full", error: expect.stringContaining("paid ME3 plan") }) });
   });
 
   it("stores assistant image attachments in R2 when configured", async () => {

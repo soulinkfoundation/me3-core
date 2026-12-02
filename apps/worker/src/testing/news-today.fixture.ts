@@ -67,7 +67,18 @@ export const NEWS_FIXTURE_COACH: NewsToday = {
     { topic: "yoga", stories: [story("Why slow yoga is filling studios again", "The Guardian", { summary: "Teachers say students want less heat and more time.", image: picture("yoga"), topics: ["yoga"] })] },
     { topic: "gardening", stories: [story("What to plant in November: garlic, broad beans, tulips", "RTÉ Lifestyle", { summary: "The soil is still warm enough for all three.", image: picture("garden"), topics: ["gardening"] })] },
   ],
-  local: [story("Galway Christmas market opens next Friday in Eyre Square", "Galway Advertiser", { summary: "Open daily until 22 December, late on Fridays.", topics: ["galway"] })],
+  local: [
+    story("Salthill promenade works finish early, with the new swim steps open this week", "Connacht Tribune", { summary: "The last section reopens to walkers on Wednesday, three weeks ahead of plan.", image: picture("salthill"), topics: ["galway"] }),
+    story("Bus Éireann adds late buses on the 401 to Knocknacarra", "Galway Daily", { topics: ["galway"] }),
+    story("Two new cafés open in the Latin Quarter before Christmas", "Galway Beo", { image: picture("latin-quarter"), topics: ["galway"] }),
+    story("Claddagh neighbours knit 300 hats for the RNLI crew", "Galway Beo", { topics: ["galway"], feeling: "hopeful" }),
+  ],
+  // What's on (thehumansoup-5f7): one without a date, as from a what's-on outlet before events land.
+  whatsOn: [
+    story("Galway Film Society: Sunday matinee", "Pálás", { event: { startsAt: "2026-11-15T14:00:00Z", venue: "Pálás Cinema", price: "€9" }, topics: ["galway"] }),
+    story("Trad session at Tig Cóilí", "This is Galway", { event: { startsAt: "2026-11-13T20:00:00Z", venue: "Mainguard Street", price: "Free" }, topics: ["galway"] }),
+    story("Galway Christmas market opens next Friday in Eyre Square", "This is Galway", { summary: "Open daily until 22 December, late on Fridays.", topics: ["galway"] }),
+  ],
   media: MEDIA_COACH,
   meta: { considered: 187, grouped: false },
 };
@@ -82,7 +93,13 @@ export function newsFixtureGood(request: { city?: string | null }): NewsStory {
 /** The fixture for a request, chosen the way the personas differ: the coach lives in Galway. */
 export function newsFixtureFor(request: { city?: string | null; topics?: string[] }): NewsToday {
   const coach = /galway/i.test(request.city || "") || (request.topics || []).some(topic => /coach/i.test(topic));
-  return structuredClone(coach ? NEWS_FIXTURE_COACH : NEWS_FIXTURE_FOUNDER);
+  const news = structuredClone(coach ? NEWS_FIXTURE_COACH : NEWS_FIXTURE_FOUNDER);
+  // For local preview of the bowl label (me3-6ptk.16): feelings in turn, and Soup's skimmed counts.
+  const feelings = ["know", "hopeful", "motivated", "hopeful", "connected"] as const;
+  let turn = 0;
+  for (const story of [...news.frontPage, ...news.byTopic.flatMap(entry => entry.stories), ...news.local]) if (!story.feeling) story.feeling = feelings[turn++ % feelings.length];
+  news.skimmed = { fearOutrage: 38, sponsored: 2, aiFiller: 4, sourcesLookedAt: 212 };
+  return news;
 }
 
 /**
@@ -100,5 +117,6 @@ export function newsFixturePicks(news: NewsToday, request: { city?: string | nul
     lead: { id: news.frontPage[0].id, note: coach ? "Your Saturday walk-and-talk session is outdoors. Want me to message the group?" : "You’re in Galway on Sunday. I’ll check the train times." },
     work: work.map((story, index) => ({ id: story.id, ...notes[index] })),
     ...(video ? { video: { id: video.id, note: coach ? "Good for your Thursday group session." : "You’re writing the $49 Business page this week. Try it on that." } } : {}),
+    local: news.local.slice(0, 3).map(story => story.id),
   };
 }

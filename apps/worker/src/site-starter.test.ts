@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { draftStarterSite, getOwnerProfileSite, inlineDraftImages, publishStarterSite, renderDraftPreviewHtml, setDraftTheme, starterSearchQuery } from "./site-starter";
+import { draftStarterSite, getOwnerProfileSite, inlineDraftImages, publishStarterSite, renderDraftPreviewHtml, setDraftTheme, setSiteTrade, starterSearchQuery } from "./site-starter";
 import { getSiteFileText } from "./sites";
 import type { Env } from "./types";
 
@@ -149,5 +149,31 @@ describe("inlineDraftImages", () => {
     expect(out).toContain('src="https://cdn.example/x.png"');
     expect(out).toContain('src="media/missing.png"');
     expect(out).toContain('src="media/page.html"');
+  });
+});
+
+describe("what you do, kept as the site's trade (me3-6ptk.15)", () => {
+  // Failure modes: News setup's answer never reaches me.json; a draft site is published by it; a live
+  // site keeps the old trade on its public me.json; clearing the answer leaves the old trade behind.
+  it("writes the draft's source and leaves it unpublished", async () => {
+    const f = fixture();
+    expect(await setSiteTrade(f.env, "owner", "  Career   coach ")).toBe(true);
+    expect(JSON.parse(await getSiteFileText(f.env, "site-1", "src/me.json") || "{}").trade).toBe("Career coach");
+    expect(await getSiteFileText(f.env, "site-1", "public/me.json")).toBeNull();
+    expect(f.raw.prepare("SELECT published_at FROM sites WHERE id = 'site-1'").get()).toEqual({ published_at: null });
+  });
+
+  it("publishes a live site again so its public me.json says it, and clears it when emptied", async () => {
+    const f = fixture();
+    f.raw.prepare("UPDATE sites SET published_at = datetime('now') WHERE id = 'site-1'").run();
+    await setSiteTrade(f.env, "owner", "Nurse");
+    expect(JSON.parse(await getSiteFileText(f.env, "site-1", "public/me.json") || "{}").trade).toBe("Nurse");
+    await setSiteTrade(f.env, "owner", null);
+    expect(JSON.parse(await getSiteFileText(f.env, "site-1", "src/me.json") || "{}")).not.toHaveProperty("trade");
+  });
+
+  it("has nothing to write without a site source", async () => {
+    const f = fixture({ avatar: false });
+    expect(await setSiteTrade(f.env, "owner", "Nurse")).toBe(false);
   });
 });

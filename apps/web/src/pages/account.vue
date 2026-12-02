@@ -812,8 +812,16 @@ const commerceClearDisabled = computed(
   () => commerceSaving.value || commerceLoading.value,
 );
 
+// Card payments already work on a stored Stripe key while Stripe Connect is unfinished. The
+// Connect status must not read as "payments are broken" then; the offer editor says "Stripe connected".
+const stripeKeyTakesPayments = computed(() => {
+  const stripe = commerceSettings.value?.stripe;
+  return Boolean(stripe && stripe.mode === "direct" && stripe.directConfigured && stripe.connectionStatus !== "active");
+});
+
 const managedStripeStatusLabel = computed(() => {
   const status = commerceSettings.value?.stripe.connectionStatus;
+  if (stripeKeyTakesPayments.value) return "Using your Stripe key";
   if (status === "active") return "Stripe connected";
   if (status === "restricted") return "Action required";
   if (status === "pending") return "Setup incomplete";
@@ -823,6 +831,7 @@ const managedStripeStatusLabel = computed(() => {
 
 const managedStripeStatusTone = computed(() => {
   const status = commerceSettings.value?.stripe.connectionStatus;
+  if (stripeKeyTakesPayments.value) return "active";
   if (status === "active") return "active";
   if (status === "pending") return "pending";
   if (status === "restricted" || status === "unavailable") return "failed";
@@ -835,6 +844,11 @@ const managedStripeDescription = computed(() => {
     return commerceSettings.value?.stripe.mode === "managed"
       ? "Stripe Connect is active. Processing fees, refunds, and disputes are handled on your Stripe account."
       : "Stripe Connect is ready. Switch to it to stop using the stored API key for customer payments.";
+  }
+  if (stripeKeyTakesPayments.value) {
+    return status === "restricted" || status === "pending"
+      ? "Card payments are running on your stored Stripe key. Stripe Connect still needs more information before you can switch to it."
+      : "Card payments are running on your stored Stripe key.";
   }
   if (status === "restricted") {
     return "Stripe needs more information before payments and payouts are ready.";

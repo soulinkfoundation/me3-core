@@ -30,7 +30,7 @@ import { readVideoInfo } from "../../utils/video-info";
 import {
   accountName,
   accountState,
-  connectableNetworks,
+  SOCIAL_NETWORKS,
   networkLabel,
   newPostAccounts,
   newPostCaptionNote,
@@ -200,7 +200,7 @@ const noteRows = computed(() => rows.value.filter((row) => row.actions.length ||
 
 /** Shown while a network the owner could connect still has no account. */
 const canConnectMore = computed(() =>
-  connectableNetworks(props.accounts).some((network) => accountState(network.id, props.accounts) !== "connected"),
+  SOCIAL_NETWORKS.some((network) => accountState(network.id, props.accounts) !== "connected"),
 );
 
 function toggle(row: ComposerRow) {

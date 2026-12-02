@@ -7,6 +7,9 @@ vi.mock("../stores/sites", () => ({
   useSitesStore: vi.fn(),
 }));
 
+const apiGet = vi.hoisted(() => vi.fn());
+vi.mock("../api", () => ({ api: { get: apiGet } }));
+
 const sitesStore = {
   getDomainStatus: vi.fn(),
   connectDomain: vi.fn(),
@@ -25,6 +28,8 @@ describe("CustomDomain", () => {
     sitesStore.getDomainStatus.mockResolvedValue({
       connected: false,
     });
+    // Self-hosted installs don't answer the registration call.
+    apiGet.mockRejectedValue(new Error("not found"));
   });
 
   it("loads domain status on mount without emitting a change event", async () => {
@@ -246,5 +251,51 @@ describe("CustomDomain", () => {
     await flushPromises();
 
     expect(sitesStore.connectDomain).toHaveBeenCalledWith("clara", "www.clarastudio.com");
+  });
+
+  it("shows progress instead of DNS records for a domain ME3 registered", async () => {
+    sitesStore.getDomainStatus.mockResolvedValue({
+      connected: true,
+      domain: "www.clarastudio.com",
+      status: "pending",
+      verification_records: [{ type: "cname", name: "www.clarastudio.com", value: "me3.app" }],
+      registrar_guides: [{ name: "Namecheap", url: "https://example.com", icon: "" }],
+    });
+    apiGet.mockResolvedValue({
+      eligibility: { eligible: false, reason: "already_used" },
+      registration: { domain: "clarastudio.com", state: "succeeded", connection_state: "connecting", message: "Connecting" },
+    });
+    const wrapper = mount(CustomDomain, {
+      props: { username: "clara", sitePublished: true, embedded: true, managed: true },
+      global: { stubs: { RouterLink: true } },
+    });
+    await flushPromises();
+
+    expect(apiGet).toHaveBeenCalledWith("/domains/clara/registration");
+    expect(wrapper.get('[data-test="setting-up"]').text()).toBe(
+      "ME3 is getting clarastudio.com ready for your site. This usually takes a few minutes, and you can close this.",
+    );
+    expect(wrapper.text()).toContain("Setting up");
+    expect(wrapper.find(".dns-record").exists()).toBe(false);
+    expect(wrapper.find(".registrar-guides").exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("keeps the DNS steps for a domain the owner brought", async () => {
+    sitesStore.getDomainStatus.mockResolvedValue({
+      connected: true,
+      domain: "www.clarastudio.com",
+      status: "pending",
+      verification_records: [{ type: "cname", name: "www.clarastudio.com", value: "me3.app" }],
+    });
+    apiGet.mockResolvedValue({ eligibility: { eligible: true }, registration: null });
+    const wrapper = mount(CustomDomain, {
+      props: { username: "clara", sitePublished: true, embedded: true, managed: true },
+      global: { stubs: { RouterLink: true } },
+    });
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="setting-up"]').exists()).toBe(false);
+    expect(wrapper.find(".dns-record").exists()).toBe(true);
   });
 });

@@ -11,7 +11,7 @@ import {
   accountName,
   accountState,
   accountsFor,
-  connectableNetworks,
+  SOCIAL_NETWORKS,
   pausedPostCount,
   type SocialNetwork,
 } from "../../utils/social-posts";
@@ -35,7 +35,7 @@ const disconnecting = ref<SocialAccountRow | null>(null);
 const busy = ref(false);
 
 const rows = computed(() =>
-  connectableNetworks(props.accounts).map((network) => {
+  SOCIAL_NETWORKS.map((network) => {
     const state = accountState(network.id, props.accounts);
     const connected = accountsFor(network.id, props.accounts).find((account) => account.status === "active") || null;
     const paused = pausedPostCount(network.id, props.posts, props.accounts);

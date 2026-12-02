@@ -1170,7 +1170,7 @@ registerGratitudeRoutes(app, { requireOwner, unauthorized });
 registerHomeRoutes(app, { requireOwner, unauthorized });
 registerSoupRoutes(app, { requireOwner, unauthorized });
 registerCodingAgentRoutes(app, { requireOwner, unauthorized });
-registerPaymentRoutes(app, { requireOwner, unauthorized });
+registerPaymentRoutes(app, { requireOwner, unauthorized, ownerSessionIssuedAt });
 registerComputerRoutes(app, { requireOwner, unauthorized });
 registerMissionControlRoutes(app, { requireOwner, unauthorized, ownerSessionIssuedAt });
 registerWheelOfLifeRoutes(app, { requireOwner, unauthorized });

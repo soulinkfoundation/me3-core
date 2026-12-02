@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, ref } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue";
 import type { SiteLayout } from "@me3-core/site-renderer";
 import { useWizardStore } from "../../stores/wizard";
 import { vibes, selectableVibeIds } from "../../styles/vibes";
@@ -9,8 +9,8 @@ import AppSwitch from "../AppSwitch.vue";
 import UiIcon from "../UiIcon.vue";
 import { useAppToast } from "../../composables/useAppToast";
 import { useSitesStore } from "../../stores/sites";
-import { permanentPublicSiteUrl } from "../../utils/publicSiteUrl";
 import WizardDomainSheet from "./WizardDomainSheet.vue";
+import WizardDomainCallout from "./WizardDomainCallout.vue";
 import { GETTING_PAID_KEY, offerCanTakePayment, paidOffersFor, useStripeStatus } from "../../utils/gettingPaid";
 import { usePayDirectlyMethods } from "../../utils/payDirectly";
 import { domainSheetOpen } from "../../utils/wizardPublish";
@@ -30,13 +30,12 @@ const unpayable = computed(() => {
     .filter((offer) => !offerCanTakePayment(offer, payDirectly.methods.value, stripeStatus.stripe.value));
 });
 const site = computed(() => sites.sites.find((candidate) => candidate.username === wizard.username));
-// "clara.me3.app · Use your own", or the owner's domain and whether it's connected yet.
-const webAddress = computed(() => {
-  const own = site.value?.custom_domain;
-  if (own) return { value: own, hint: site.value?.custom_domain_status === "active" ? "Connected" : site.value?.custom_domain_status === "failed" ? "Needs attention" : "Waiting" };
-  const fallback = wizard.username ? permanentPublicSiteUrl(wizard.username, "profile").replace(/^https?:\/\//, "").replace(/\/$/, "") : "";
-  return { value: fallback, hint: "Use your own" };
-});
+// The domain card sits under the live preview where there is one (wide screens); phones show it in the step.
+const wideQuery = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(min-width: 901px)") : null;
+const wide = ref(Boolean(wideQuery?.matches));
+const syncWide = () => { wide.value = Boolean(wideQuery?.matches); };
+wideQuery?.addEventListener?.("change", syncWide);
+onBeforeUnmount(() => wideQuery?.removeEventListener?.("change", syncWide));
 const footerLabel = computed(() => wizard.profile.footer.mode === "none" ? "None" : wizard.profile.footer.mode === "custom" ? (wizard.profile.footer.text || "Custom") : "Powered by me3");
 const layouts: { id: SiteLayout; label: string }[] = [
   { id: "card", label: "Card" }, { id: "split", label: "Split" },
@@ -89,8 +88,10 @@ const accents = ["#2b2723", "#b5522d", "#3f6b35", "#3d9b7c", "#315d86", "#87426f
       <ul><li v-for="offer in unpayable" :key="offer.title">{{ offer.title || "Untitled" }}</li></ul>
       <Button v-if="openGettingPaid" color="neutral" shape="soft" size="compact" @click="openGettingPaid()">Set up getting paid</Button>
     </section>
+    <Teleport v-if="wizard.username" to="#wizard-preview-extra" defer :disabled="!wide">
+      <WizardDomainCallout class="look-domain" :username="wizard.username" :owner-name="wizard.profile.name" :site-domain="site?.custom_domain" />
+    </Teleport>
     <div class="look-options look-options--top">
-      <button type="button" class="look-option" @click="showDomain = true"><span>Web address</span><span class="look-option__value"><span>{{ webAddress.value }}</span><small>{{ webAddress.hint }}</small></span><UiIcon name="ChevronRight" :size="18" aria-hidden="true" /></button>
       <button type="button" class="look-option" @click="showFooter = true"><span>Footer</span><span class="look-option__value"><span>{{ footerLabel }}</span></span><UiIcon name="ChevronRight" :size="18" aria-hidden="true" /></button>
     </div>
     <fieldset><legend>Layout</legend>
@@ -204,6 +205,7 @@ legend { padding: 0; margin-bottom: 12px; font-size: 13px; color: var(--ui-text-
 .look-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 52px; padding: 0; border: 0; border-bottom: 1px solid var(--ui-border); background: transparent; color: var(--ui-text); font: 500 15px var(--font-sans); text-align: left; text-decoration: none; cursor: pointer; }
 .look-option:last-child { border-bottom: 0; }
 .look-options--top { margin-bottom: 20px; }
+.look-domain { --domain-callout-margin: 0 0 16px; }
 .look-pay-check { display: grid; gap: 8px; margin: 0 0 16px; padding: 14px 16px; border-radius: 18px; background: color-mix(in srgb, var(--ui-warning, #b26a00) 12%, var(--ui-surface)); }
 .look-pay-check h3 { margin: 0; font-size: 15px; }
 .look-pay-check p { margin: 0; color: var(--ui-text-muted); font-size: 14px; }

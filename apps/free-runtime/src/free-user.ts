@@ -9,7 +9,8 @@ import { dispatchDueMorningCalendarPushes } from "../../worker/src/morning-calen
 import { dispatchDueNewsPapers } from "../../worker/src/news-paper";
 import { dispatchDueNewsNotifications } from "../../worker/src/news-push";
 import type { Env, OwnerPublicPage } from "../../worker/src/types";
-import { addUserSpend, localDay, messagesLeft, nextLocalMidnight, reusableLedgerAnswer, usageCostMicroUsd, type LedgerAnswer, type UserAllowance } from "./budget";
+import { addUserSpend, countImage, FREE_MADE_IMAGES_PER_MONTH, imagesLeft, localDay, localMonth, messagesLeft, nextLocalMidnight, reusableLedgerAnswer, usageCostMicroUsd, type ImageAllowance, type LedgerAnswer, type UserAllowance } from "./budget";
+import { createObjectStore, type ObjectStore } from "./object-store";
 import { createD1Adapter } from "./d1-adapter";
 import { getMe3CloudApiOrigin, getMe3CloudOrigin } from "../../worker/src/sites";
 import { freePageRequest, isFreePagePath, ownerFieldsFromFreePage, publicPageFromFreePage } from "./free-page";
@@ -24,6 +25,8 @@ export type FreeRuntimeEnv = Env & {
   FREE_RUNTIME_SERVICE_TOKEN?: string;
   /** "on" includes News (the morning paper) in the free plan. */
   ME3_FREE_NEWS?: string;
+  /** "on" offers News setup's Connect YouTube, through ME3 Cloud. Needs Cloud to trust free ME3 callbacks. */
+  ME3_FREE_NEWS_YOUTUBE?: string;
 };
 
 /** Set by the Worker in index.ts on every request: the public base URL of this user's ME3. */
@@ -37,6 +40,17 @@ const ACTIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const SEEN_WRITE_INTERVAL_MS = 60 * 60 * 1000;
 // How long the public page read from Cloud is reused; saving the page here refreshes it at once.
 const PUBLIC_PAGE_TTL_MS = 30 * 60 * 1000;
+// Chat photos and made images live in the user's own object (object-store.ts): one photo up to 5 MB, 50 MB in all.
+export const FREE_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+export const FREE_STORAGE_BYTES = 50 * 1024 * 1024;
+// A made image needs this much room left before the model is asked for it (they are ~1-2 MB).
+const IMAGE_ROOM_BYTES = 4 * 1024 * 1024;
+
+const IMAGE_REPLIES = {
+  used: `This month's ${FREE_MADE_IMAGES_PER_MONTH} free made images are used. More images are part of a paid ME3 plan, which the owner can upgrade to from the menu.`,
+  paused: "Free ME3 can't make images right now because today's free allowance is used or paused. It comes back at midnight.",
+  full: "This free ME3's photo space is full, so no more images can be made. More space is part of a paid ME3 plan.",
+} as const;
 
 type ScheduledStep = readonly [name: string, run: (env: Env) => Promise<unknown>];
 const FREE_STEPS: readonly ScheduledStep[] = [
@@ -59,7 +73,7 @@ const LIMIT_REPLIES = {
 
 type LimitKind = keyof typeof LIMIT_REPLIES;
 /** What the apps show about the day's free chat: messages left, what stopped it, and when it comes back. */
-export type FreeAllowance = { ok: true; messagesLeft: number; limited: LimitKind | null; resetsAt: string };
+export type FreeAllowance = { ok: true; messagesLeft: number; limited: LimitKind | null; resetsAt: string; imagesLeft: number };
 
 /** A limit is an ordinary reply from ME3, in the shape the apps already render, not an error. */
 function limitReply(kind: LimitKind, stream: boolean, threadId: unknown, freeAllowance: FreeAllowance): Response {
@@ -86,6 +100,7 @@ export class Me3FreeUser extends Me3Agent {
   private seenWrittenAt = 0;
   private baseSeen = false;
   private publicPageRead: { at: number; page: OwnerPublicPage | null } | null = null;
+  private readonly objects: ObjectStore;
 
   constructor(ctx: DurableObjectState, env: FreeRuntimeEnv) {
     const self: { agent?: Me3FreeUser } = {};
@@ -96,6 +111,8 @@ export class Me3FreeUser extends Me3Agent {
       get: () => ({ fetch: (input: RequestInfo | URL, init?: RequestInit) => self.agent!.agentRequest(new Request(input, init)) }),
     } as unknown as DurableObjectNamespace;
     const news = env.ME3_FREE_NEWS?.trim().toLowerCase() === "on";
+    const youtube = news && env.ME3_FREE_NEWS_YOUTUBE?.trim().toLowerCase() === "on";
+    const objects = createObjectStore(ctx.storage, { maxObjectBytes: FREE_PHOTO_MAX_BYTES, maxTotalBytes: FREE_STORAGE_BYTES });
     super(ctx, {
       ...env,
       DB: createD1Adapter(ctx.storage),
@@ -126,11 +143,18 @@ export class Me3FreeUser extends Me3Agent {
       JWT_SECRET: undefined,
       TOKEN_ENCRYPTION_KEY: undefined,
       SETUP_PASSWORD: undefined,
-      SITE_ASSETS: undefined,
+      // Chat photos and made images, in this user's own storage with a size cap. Sites stay paid.
+      SITE_ASSETS: objects as unknown as R2Bucket,
+      ME3_CHAT_ATTACHMENTS: "photos",
+      ME3_CHAT_ATTACHMENT_MAX_BYTES: String(FREE_PHOTO_MAX_BYTES),
+      ME3_IMAGE_ALLOWANCE: { check: () => self.agent!.imageRefusal(), used: () => self.agent!.countMadeImage() },
+      // Connect YouTube comes back to this ME3's own /u/{userId} address.
+      ME3_NEWS_YOUTUBE_BASE: youtube ? () => self.agent!.meta("base_url") : undefined,
       BROWSER: undefined,
     } as FreeRuntimeEnv);
     self.agent = this;
     this.news = news;
+    this.objects = objects;
   }
 
   private agentRequest(request: Request) {
@@ -359,12 +383,38 @@ export class Me3FreeUser extends Me3Agent {
     this.setMeta("chat_allowance", JSON.stringify(allowance));
   }
 
+  private imageAllowance(): ImageAllowance {
+    try {
+      const stored = JSON.parse(this.meta("image_allowance") ?? "null") as Partial<ImageAllowance> | null;
+      if (stored && typeof stored.month === "string") return { month: stored.month, count: Number(stored.count) || 0 };
+    } catch {
+      // A damaged record starts the month again.
+    }
+    return { month: "", count: 0 };
+  }
+
+  private month(now = Date.now()): string {
+    return localMonth(now, this.timeZone());
+  }
+
+  /** Null lets a made image go ahead; otherwise what ME3 tells the owner instead. Fails closed. */
+  private async imageRefusal(): Promise<string | null> {
+    if (imagesLeft(this.imageAllowance(), this.month()) === 0) return IMAGE_REPLIES.used;
+    if (!(await this.fastModelAllowed())) return IMAGE_REPLIES.paused;
+    if (this.objects.room() < IMAGE_ROOM_BYTES) return IMAGE_REPLIES.full;
+    return null;
+  }
+
+  private countMadeImage() {
+    this.setMeta("image_allowance", JSON.stringify(countImage(this.imageAllowance(), this.month())));
+  }
+
   private describeAllowance(budget: BudgetCheck | null, limited: LimitKind | null): FreeAllowance {
     const now = Date.now();
     const left = budget ? messagesLeft(this.allowance(), this.today(now), budget) : 0;
     const reason = limited ?? (!budget ? "paused" : !budget.allowed ? (budget.reason === "paused" ? "paused" : "budget") : left === 0 ? "user" : null);
     const zone = reason === "user" ? this.timeZone() : null;
-    return { ok: true, messagesLeft: reason ? 0 : left, limited: reason, resetsAt: new Date(nextLocalMidnight(now, zone)).toISOString() };
+    return { ok: true, messagesLeft: reason ? 0 : left, limited: reason, resetsAt: new Date(nextLocalMidnight(now, zone)).toISOString(), imagesLeft: imagesLeft(this.imageAllowance(), this.month(now)) };
   }
 
   /** GET /api/free/allowance, for the owner only: how much free chat is left today. */

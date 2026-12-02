@@ -1212,7 +1212,7 @@ describe("site generator", () => {
                 duration: 60,
                 pricing: {
                   enabled: true,
-                  suggestedAmount: 80,
+                  suggestedAmount: 80.5,
                   currency: "EUR",
                   paymentMethod: "manual",
                   paymentInstructions: "Private payment link: https://pay.example/secret",
@@ -1227,16 +1227,21 @@ describe("site generator", () => {
 
     const html = files["index.html"];
     expect(html).toContain(
-      "Payment is not taken now. You’ll receive payment details by email after booking.",
+      "Next you’ll see how to pay. Your spot is held while you pay.",
     );
     expect(html).toContain('"paymentMethod":"manual"');
     expect(html).toContain("selected.pricing.paymentMethod==='manual'");
     expect(html).toContain("'/free'");
     expect(html).not.toContain("Private payment link");
     expect(html).toContain("Confirm Booking");
+    // A price with cents keeps both digits, and a pay-directly booking is held, not confirmed.
+    expect(html).toContain("€80.50");
+    expect(html).not.toContain("€80.5<");
+    expect(html).toContain("'Hold my spot'");
+    expect(html).toContain("me3_buyer_details");
     // A card-paid offer names its price and the payment step instead of "Confirm Booking";
     // manual and pay-directly bookings keep confirming.
-    expect(html).toContain("pricing.paymentMethod!=='manual'&&!direct&&amount>0?'Continue to payment · '+formatAmount(amount,pricing.currency):'Confirm Booking'");
+    expect(html).toContain("pricing&&pricing.enabled&&!payDirect&&amount>0?'Continue to payment · '+formatAmount(amount,pricing.currency):payDirect?'Hold my spot':'Confirm Booking'");
     expect(html).toContain("input.addEventListener('change',updateSubmitLabel)");
   });
 

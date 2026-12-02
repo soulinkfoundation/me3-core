@@ -120,6 +120,8 @@ export type CorePeopleSearchOffering = {
   delivery?: "online" | "in_person" | "hybrid" | null;
   /** Present only when the seller takes ME3 agent checkouts for this offering. */
   agentCheckout?: { version: string; specUrl: string | null } | null;
+  /** Product photos as absolute https URLs, cover first; absent from older index responses. */
+  images?: string[];
 };
 
 /** Seller trust signals from the network index. Nothing here is paid placement. */

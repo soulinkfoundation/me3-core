@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, useId, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import { MARKETING_PERMISSION_ATTESTATION_STATEMENT } from "@me3-core/plugin-email-campaigns";
 import AppDialog from "../AppDialog.vue";
 import Button from "../Button.vue";
@@ -22,6 +22,11 @@ const loading = ref(false);
 const exporting = ref(false);
 const removing = ref<Subscriber | null>(null);
 const removeBusy = ref(false);
+const marking = ref<Subscriber | null>(null);
+const markBusy = ref(false);
+const query = ref("");
+let loadSeq = 0;
+let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const sheet = ref<"add" | "import" | null>(null);
 const addEmail = ref("");
 const addFirstName = ref("");
@@ -32,6 +37,10 @@ const working = ref(false);
 const sheetTitleId = `campaign-subscribers-sheet-${useId()}`;
 
 const siteOptions = computed(() => sites.sites.filter((site) => site.published_at || site.site_role === "profile"));
+
+const countNoun = computed(() =>
+  query.value.trim() ? (total.value === 1 ? "match" : "matches") : total.value === 1 ? "subscriber" : "subscribers",
+);
 
 function statusOf(subscriber: Subscriber) {
   if (subscriber.delivery_status === "bounced") return { label: "Bounced", tone: "bad" };
@@ -53,8 +62,10 @@ function joined(subscriber: Subscriber) {
 
 async function load(nextPage = 1) {
   if (!username.value) return;
+  const seq = ++loadSeq;
   loading.value = true;
-  const result = await sites.getSubscribers(username.value, nextPage, PAGE_SIZE);
+  const result = await sites.getSubscribers(username.value, nextPage, PAGE_SIZE, query.value.trim());
+  if (seq !== loadSeq) return;
   loading.value = false;
   if (!result) {
     toastError("Couldn't load subscribers.");
@@ -148,6 +159,27 @@ async function confirmRemove() {
   removing.value = null;
 }
 
+async function confirmMark() {
+  const subscriber = marking.value;
+  if (!subscriber || markBusy.value) return;
+  markBusy.value = true;
+  const attested = await sites.markSubscribersMarketable(username.value, [subscriber.id]);
+  markBusy.value = false;
+  if (!attested) {
+    toastError(attested === 0 ? "They can't be marked subscribed." : "Couldn't mark them subscribed.");
+    return;
+  }
+  subscriber.marketing_status = "marketable";
+  marking.value = null;
+  toastSuccess(`${subscriber.email} is subscribed.`);
+}
+
+watch(query, () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => void load(1), 250);
+});
+onBeforeUnmount(() => clearTimeout(searchTimer));
+
 watch(
   siteOptions,
   (options) => {
@@ -165,7 +197,7 @@ void sites.ensureSites();
   <section class="campaign-subscribers" aria-label="Subscribers">
     <div class="campaign-subscribers__bar">
       <p class="campaign-subscribers__count">
-        <b>{{ formatCount(total) }}</b> {{ total === 1 ? "subscriber" : "subscribers" }}
+        <b>{{ formatCount(total) }}</b> {{ countNoun }}
         <template v-if="siteOptions.length <= 1 && username"> on @{{ username }}</template>
       </p>
       <label v-if="siteOptions.length > 1" class="campaign-subscribers__site">
@@ -183,6 +215,11 @@ void sites.ensureSites();
       </Button>
     </div>
 
+    <label class="campaign-subscribers__search">
+      <span class="sr-only">Search subscribers</span>
+      <input v-model="query" type="search" placeholder="Search by email or name" autocomplete="off" :disabled="!username" />
+    </label>
+
     <ul v-if="subscribers.length" class="campaign-subscribers__list">
       <li v-for="subscriber in subscribers" :key="subscriber.id" class="campaign-subscriber">
         <div class="campaign-subscriber__main">
@@ -190,6 +227,15 @@ void sites.ensureSites();
           <span class="campaign-subscriber__detail">{{ [displayName(subscriber), joined(subscriber)].filter(Boolean).join(" · ") }}</span>
         </div>
         <span class="campaign-pill" :class="`campaign-pill--${statusOf(subscriber).tone}`">{{ statusOf(subscriber).label }}</span>
+        <Button
+          v-if="subscriber.marketing_status === 'pending' && subscriber.delivery_status === 'deliverable'"
+          class="campaign-subscriber__mark"
+          color="secondary"
+          shape="pill"
+          size="small"
+          :aria-label="`Mark ${subscriber.email} subscribed`"
+          @click="marking = subscriber"
+        >Mark subscribed</Button>
         <Button
           class="campaign-subscriber__remove"
           color="ghost"
@@ -200,6 +246,9 @@ void sites.ensureSites();
         >Remove</Button>
       </li>
     </ul>
+    <p v-else-if="!loading && query.trim()" class="campaign-subscribers__empty">
+      No one matches “{{ query.trim() }}”.
+    </p>
     <p v-else-if="!loading" class="campaign-subscribers__empty">
       No subscribers yet. People who sign up on your site show up here.
     </p>
@@ -256,6 +305,17 @@ void sites.ensureSites();
     </AppDialog>
 
     <ConfirmationDialog
+      :open="Boolean(marking)"
+      title="Mark as subscribed?"
+      :message="`${marking?.email || ''} signed up but hasn't confirmed by email yet. ${MARKETING_PERMISSION_ATTESTATION_STATEMENT}`"
+      confirm-label="Mark subscribed"
+      cancel-label="Not now"
+      :busy="markBusy"
+      @cancel="marking = null"
+      @confirm="confirmMark"
+    />
+
+    <ConfirmationDialog
       :open="Boolean(removing)"
       title="Remove this subscriber?"
       :message="`${removing?.email || ''} will be taken off the list and won't get campaigns.`"
@@ -276,7 +336,11 @@ void sites.ensureSites();
 .campaign-subscribers__count b { color: var(--ui-text); font-weight: 650; font-variant-numeric: tabular-nums; }
 .campaign-subscribers__site select { min-height: 32px; padding: 2px 8px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); background: var(--ui-surface); color: var(--ui-text); font: inherit; font-size: 13px; }
 .campaign-subscribers__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.campaign-subscribers__list { margin: 16px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--ui-border); }
+.campaign-subscribers__search { display: block; margin-top: 12px; }
+.campaign-subscribers__search input { box-sizing: border-box; width: 100%; min-height: 38px; padding: 6px 12px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-sm); background: var(--ui-surface); color: var(--ui-text); font: inherit; font-size: 14px; }
+.campaign-subscribers__search input:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 1px; }
+.campaign-subscriber :deep(.campaign-subscriber__mark) { flex: 0 0 auto; min-height: 32px; }
+.campaign-subscribers__list { margin: 12px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--ui-border); }
 .campaign-subscriber { display: flex; align-items: center; gap: 8px; padding: 9px 2px; border-bottom: 1px solid var(--ui-border); }
 .campaign-subscriber__main { display: grid; flex: 1 1 auto; min-width: 0; gap: 1px; }
 .campaign-subscriber__email { overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }

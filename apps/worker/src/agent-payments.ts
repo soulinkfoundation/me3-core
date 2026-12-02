@@ -77,8 +77,11 @@ export const PAYMENT_PROPOSE_NETWORK_TOOL = "core_payments_propose_network";
 export function isPaymentApprovalTool(toolName: string): boolean {
   return toolName === PAYMENT_PROPOSE_TOOL || toolName === PAYMENT_PROPOSE_NETWORK_TOOL;
 }
-/** A web approval must come from a session signed in within this window. */
-export const PAYMENT_FRESH_SIGN_IN_SECONDS = 10 * 60;
+/**
+ * A web approval must come from a session signed in within this window: once a day,
+ * not per payment. Limits still cap spend, and the seller's checkout takes the card.
+ */
+export const PAYMENT_FRESH_SIGN_IN_SECONDS = 24 * 60 * 60;
 /** Defaults in whole currency units when the owner has not set limits. */
 export const DEFAULT_PAYMENT_LIMITS = { perPayment: 250, monthly: 1000 } as const;
 const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
@@ -90,7 +93,9 @@ export class PaymentError extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
-export type PaymentItem = { name: string; quantity: number; options?: string };
+/** images: seller photos, on network purchases only (public https, up to six). */
+export type PaymentItem = { name: string; quantity: number; options?: string; images?: string[] };
+export const PAYMENT_ITEM_MAX_IMAGES = 6;
 export type PaymentProposalInput = {
   merchantName: unknown; merchantUrl: unknown; purpose: unknown; items: unknown;
   amount: unknown; currency: unknown; checkoutUrl?: unknown; refundPolicy?: unknown;
@@ -100,6 +105,12 @@ export type PaymentScope = { threadId: string; turnId: string; idempotencyKey: s
 export type NetworkProposalDetails = {
   sellerProfileId: string | null; sellerHandle: string | null; apiBase: string; offeringId: string; offeringKind: string; offeringTitle: string;
   slotStart: string | null; slotEnd: string | null; slotRequired: boolean; timezone: string | null; quantity: number; unitAmountMinor: number; buyerName: string; buyerEmail: string;
+  /** Every line when one checkout covers several offerings; the fields above are then the first line. */
+  lines?: NetworkLineDetails[];
+};
+export type NetworkLineDetails = {
+  offeringId: string; offeringKind: string; offeringTitle: string; slotStart: string | null; slotEnd: string | null; slotRequired: boolean;
+  timezone: string | null; quantity: number; unitAmountMinor: number | null;
 };
 export type PaymentAuth = { channel: "web"; signedInAt: string } | { channel: "mobile"; deviceAuthentication: "biometric" | "passcode" };
 
@@ -116,6 +127,8 @@ export type NetworkPurchaseRow = {
   encrypted_status_secret: string | null; checkout_status: string; live_amount_minor: number | null; live_currency: string | null; expires_at: string | null;
   reference_type: string | null; reference_id: string | null; calendar_event_id: string | null; last_checked_at: string | null; next_check_at: string | null;
   check_error: string | null; created_at: string; updated_at: string;
+  /** Set when one checkout covers several offerings (me3-s3wi). */
+  lines_json: string | null;
 };
 type ReceiptRow = {
   proposal_id: string; amount_minor: number; currency: string; order_reference: string | null; paid_at: string | null;
@@ -176,14 +189,22 @@ export function publicHttpsUrl(value: unknown, label: string, localEnv?: Env): U
   return url;
 }
 
-function normalizeItems(value: unknown): PaymentItem[] {
+/** Seller photos for an item: public https URLs only; anything else is dropped, not refused. */
+function itemImages(value: unknown, localEnv?: Env): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(image => { try { return [publicHttpsUrl(image, "Item image", localEnv).toString()]; } catch { return []; } }).slice(0, PAYMENT_ITEM_MAX_IMAGES);
+}
+
+function normalizeItems(value: unknown, network?: { env: Env }): PaymentItem[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > 20) throw new PaymentError("Items must list between 1 and 20 things being bought.");
   return value.map((item, index) => {
     const record = item && typeof item === "object" ? item as Record<string, unknown> : {};
     const quantity = record.quantity === undefined ? 1 : record.quantity;
     if (typeof quantity !== "number" || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) throw new PaymentError(`Item ${index + 1} quantity must be a whole number from 1 to 999.`);
     const options = optionalText(record.options, `Item ${index + 1} options`, 300);
-    return { name: requiredText(record.name, `Item ${index + 1} name`, 200), quantity, ...(options ? { options } : {}) };
+    // Only the seller's own offering photos ride on an item; a model-written proposal carries none.
+    const images = network ? itemImages(record.images, network.env) : [];
+    return { name: requiredText(record.name, `Item ${index + 1} name`, 200), quantity, ...(options ? { options } : {}), ...(images.length ? { images } : {}) };
   });
 }
 
@@ -194,9 +215,23 @@ async function sha256(text: string): Promise<string> {
   return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** What a network purchase buys: one line, or several from the same seller in one checkout. */
+export function networkLines(row: NetworkPurchaseRow): NetworkLineDetails[] {
+  if (row.lines_json) {
+    try {
+      const lines = JSON.parse(row.lines_json) as NetworkLineDetails[];
+      if (Array.isArray(lines) && lines.length) return lines;
+    } catch { /* fall back to the single-offering columns */ }
+  }
+  return [{ offeringId: row.offering_id, offeringKind: row.offering_kind, offeringTitle: row.offering_title, slotStart: row.slot_start, slotEnd: row.slot_end,
+    slotRequired: row.slot_required === 1, timezone: row.timezone, quantity: row.quantity, unitAmountMinor: null }];
+}
+
 function networkView(row: NetworkPurchaseRow) {
   // The checkout status secret never leaves the server: not in views, tool results or the web.
   return {
+    lines: networkLines(row).map(line => ({ offering: { id: line.offeringId, kind: line.offeringKind, title: line.offeringTitle },
+      slot: line.slotStart ? { start: line.slotStart, end: line.slotEnd, timezone: line.timezone } : null, quantity: line.quantity })),
     seller: { name: row.seller_name, handle: row.seller_handle, profileId: row.seller_profile_id },
     offering: { id: row.offering_id, kind: row.offering_kind, title: row.offering_title },
     slot: row.slot_start ? { start: row.slot_start, end: row.slot_end, timezone: row.timezone } : null,
@@ -294,7 +329,7 @@ export async function proposePayment(env: Env, ownerId: string, scope: PaymentSc
   const checkoutUrl = input.checkoutUrl === undefined || input.checkoutUrl === null || input.checkoutUrl === "" ? null : publicHttpsUrl(input.checkoutUrl, "Checkout URL");
   const immutable = {
     method: network ? "in_network" : "finish_on_device", merchantName: requiredText(input.merchantName, "Merchant name", 200), merchantUrl: merchantUrl.toString(),
-    purpose: requiredText(input.purpose, "Purpose", 500), items: normalizeItems(input.items), amountMinor, currency,
+    purpose: requiredText(input.purpose, "Purpose", 500), items: normalizeItems(input.items, network ? { env } : undefined), amountMinor, currency,
     checkoutUrl: checkoutUrl?.toString() ?? null, refundPolicy: optionalText(input.refundPolicy, "Refund policy"),
     // Network purchases bind the seller, offering, slot and the details shared with the seller.
     ...(network ? { network } : {}),

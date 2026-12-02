@@ -216,6 +216,13 @@ describe("new agent Cloudflare model transport", () => {
     const calls = (requests[1].messages as Array<{tool_calls?: Array<Record<string, unknown>>}>)[1].tool_calls;
     expect(calls?.map(call => call.extra_content)).toEqual([signature,{google:{thought_signature:"skip_thought_signature_validator"}}]);
   });
+  it("asks Gemini 4 Hydrogen for low reasoning and bills it at the catalog rate", async () => {
+    let request: Record<string, unknown> = {};
+    const model = createCloudflareModel({model:"google/gemini-4-hydrogen",gatewayId:"test",ai:{run:async(_,input)=>{request=input;return {choices:[{message:{content:"Hello"}}],usage:{prompt_tokens:100,completion_tokens:10,total_tokens:150,completion_tokens_details:{reasoning_tokens:40}}};}}});
+    const result = await model.step({messages:[{role:"user",content:"Hi"}],tools:[],signal:new AbortController().signal,onDelta:async()=>{}});
+    expect(request.reasoning_effort).toBe("low");
+    expect(result.usage?.estimatedCostUsd).toBeCloseTo((100*1.5+50*7.5)/1_000_000, 12);
+  });
   it("keeps OpenAI reasoning inside completion tokens", async () => {
     const model = createCloudflareModel({model:"openai/gpt-6.1-terra",gatewayId:"test",ai:{run:async()=>({choices:[{message:{content:"Ready"}}],usage:{prompt_tokens:100,completion_tokens:50,total_tokens:150,completion_tokens_details:{reasoning_tokens:40}}})}});
     const result = await model.step({messages:[],tools:[],signal:new AbortController().signal,onDelta:async()=>{}});

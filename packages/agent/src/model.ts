@@ -68,6 +68,8 @@ const PRICING: Record<string, {input:number;output:number;cachedInput?:number;ca
   "google/gemini-4-carbon": {input:2,output:10,cachedInput:0.1},
   // https://developers.cloudflare.com/ai/models/google/gemini-3.8-flash/
   "google/gemini-3.8-flash": {input:0.75,output:3.75,cachedInput:0.075},
+  // https://developers.cloudflare.com/ai/models/google/gemini-4-hydrogen/
+  "google/gemini-4-hydrogen": {input:1.5,output:7.5,cachedInput:0.075},
   // https://developers.cloudflare.com/ai/models/xai/grok-4.7/
   "xai/grok-4.7": {input:2,output:6,cachedInput:0.5},
 };
@@ -85,6 +87,8 @@ const REASONING_EFFORT: Array<[RegExp, string]> = [
   // At "low" the 20 Oct 2026 effort A/B kept pass rates and cut tool-turn p50 15-25%.
   [/^anthropic\/claude-(?:sonnet|opus)-5\.5/, "low"],
   [/^xai\/grok-4/, "low"],
+  // Hydrogen thinks ~200 tokens even for a greeting at its default; "low" keeps short turns short (1 Dec 2026 smoke test).
+  [/^google\/gemini-4-hydrogen/, "low"],
 ];
 // These reject forced tool_choice ("tool"/"any") with a 400; callers must
 // accept prose beside the one call they asked for.

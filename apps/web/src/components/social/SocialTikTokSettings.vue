@@ -11,7 +11,6 @@ import {
   tiktokToChoose,
   type TikTokPostChoices,
 } from "../../utils/tiktok-post";
-import { TIKTOK_OPEN_TO_ALL } from "../../utils/social-posts";
 
 /**
  * TikTok's required post settings (Content Sharing Guidelines): the account it goes to, who can see it
@@ -47,9 +46,7 @@ const INTERACTIONS = [
   { key: "allowDuet", label: "Duet", off: "duetDisabled", why: "Duets are off in your TikTok settings" },
   { key: "allowStitch", label: "Stitch", off: "stitchDisabled", why: "Stitch is off in your TikTok settings" },
 ] as const;
-const privacyHint = TIKTOK_OPEN_TO_ALL
-  ? "Options come from your TikTok account."
-  : "Options come from your TikTok account. Until TikTok approves ME3, only \"Only me\" works, from a private account.";
+const privacyHint = "Options come from your TikTok account.";
 const needsKind = computed(() => props.choices.disclose && !props.choices.yourBrand && !props.choices.brandedContent);
 
 function set(patch: Partial<TikTokPostChoices>) {

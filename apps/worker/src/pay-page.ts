@@ -200,13 +200,14 @@ function methodsMarkup(data: PayPageData, amount: string): string {
   if (!data.options.length) {
     return `<p class="lede">${escapeHtml(data.payeeFirstName)} will be in touch about how to pay.</p>`;
   }
-  return data.options.map((option) => {
+  // Each way to pay names its kind, so the page can put the one this buyer used last time first.
+  return `<div data-methods>${data.options.map((option) => {
     if (option.kind !== "bank" || !option.bank) {
       const name = METHOD_NAMES[option.kind as keyof typeof METHOD_NAMES];
-      return `<a class="method" href="${escapeHtml(option.url || "")}" target="_blank" rel="noopener noreferrer"><strong>Pay with ${name}</strong><span>${escapeHtml(paymentOptionHint(option, amount))}</span></a>`;
+      return `<a class="method" data-method="${escapeHtml(option.kind)}" href="${escapeHtml(option.url || "")}" target="_blank" rel="noopener noreferrer"><strong>Pay with ${name}</strong><span>${escapeHtml(paymentOptionHint(option, amount))}</span></a>`;
     }
     const bank = option.bank;
-    return `<section class="bank"><h2>Bank transfer</h2>
+    return `<section class="bank" data-method="bank"><h2>Bank transfer</h2>
       ${copyRow("Name", bank.accountName, bank.accountName)}
       ${bank.iban ? copyRow("IBAN", groupIban(bank.iban), bank.iban) : ""}
       ${bank.bic ? copyRow("BIC", bank.bic, bank.bic) : ""}
@@ -217,7 +218,7 @@ function methodsMarkup(data: PayPageData, amount: string): string {
         ? `<div class="qr">${option.epcQrSvg}<p>On a computer? Scan this with your banking app. It fills in the name, IBAN, ${escapeHtml(amount)} and the reference.</p></div>`
         : `<p class="hint">Send ${escapeHtml(amount)} and use the reference so ${escapeHtml(data.payeeFirstName)} can match your payment.</p>`}
     </section>`;
-  }).join("\n");
+  }).join("\n")}</div>`;
 }
 
 const PAGE_CSS = `
@@ -257,7 +258,8 @@ a:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid var
 `;
 
 const PAGE_SCRIPT = `
-document.querySelectorAll('time[data-local]').forEach(function(el){var d=new Date(el.getAttribute('datetime'));if(!isNaN(d.getTime()))el.textContent=d.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});});
+(function(){var box=document.querySelector('[data-methods]');if(!box)return;var key='me3_pay_method';var last='';try{last=localStorage.getItem(key)||'';}catch(error){}var items=box.querySelectorAll('[data-method]');for(var i=0;i<items.length;i++){if(items[i].getAttribute('data-method')===last){if(items[i]!==box.firstElementChild)box.insertBefore(items[i],box.firstElementChild);break;}}box.addEventListener('click',function(event){var target=event.target&&event.target.closest?event.target.closest('[data-method]'):null;if(!target)return;if(target.tagName!=='A'&&!event.target.closest('button'))return;try{localStorage.setItem(key,target.getAttribute('data-method'));}catch(error){}});})();
+document.querySelectorAll('time[data-local]').forEach(function(el){var d=new Date(el.getAttribute('datetime'));if(!isNaN(d.getTime()))el.textContent=d.toLocaleString(undefined,{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'short'});});
 document.querySelectorAll('[data-copy]').forEach(function(button){button.addEventListener('click',function(){var value=button.getAttribute('data-copy');var done=function(){button.textContent='Copied';setTimeout(function(){button.textContent='Copy';},1500);};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(value).then(done,function(){});}else{var area=document.createElement('textarea');area.value=value;document.body.appendChild(area);area.select();try{document.execCommand('copy');done();}catch(e){}area.remove();}});});
 `;
 

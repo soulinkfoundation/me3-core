@@ -82,6 +82,20 @@ export interface Env {
   ME3_SOULINK_ISSUER?: () => string | null;
   /** Hosted free runtime only: the owner's public me3.app page, which stands in for a profile site's address. */
   ME3_OWNER_PUBLIC_URL?: () => string | null;
+  /** "photos" limits chat attachments to photos the model can read (JPEG, PNG, WebP, GIF). The hosted free runtime sets it. */
+  ME3_CHAT_ATTACHMENTS?: string;
+  /** Largest chat attachment in bytes, below Core's own 10 MB limit. The hosted free runtime sets it. */
+  ME3_CHAT_ATTACHMENT_MAX_BYTES?: string;
+  /**
+   * Hosted free runtime only: the owner's monthly allowance of made images. check() returns the reply when no
+   * image may be made now (null lets it run); used() counts an image once it is made.
+   */
+  ME3_IMAGE_ALLOWANCE?: { check(): Promise<string | null>; used(): Promise<void> | void };
+  /**
+   * Hosted free runtime only: this ME3's own address (https://…/u/{userId}) while Connect YouTube is offered.
+   * Set, News setup's Connect YouTube goes through ME3 Cloud and comes back to that address.
+   */
+  ME3_NEWS_YOUTUBE_BASE?: () => string | null;
   /** The Human Soup API origin; defaults to https://api.thehumansoup.ai. */
   ME3_SOUP_API_ORIGIN?: string;
   /** Local development only: build News from the bundled fixture of Soup's news contract instead of calling Soup. */

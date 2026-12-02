@@ -4,11 +4,13 @@
 // key holds the rest. Only topic words and a region ever leave the install.
 import { JournalInputError } from "./journal";
 import { normalizeDailyBriefingTime } from "./morning-calendar-push";
+import { ownedMissionStatement } from "@me3-core/plugin-mission-control";
 import { publicTrade } from "@me3-core/site-renderer";
 import { ownerMeJson, townToTry } from "./news-place";
 import { cleanCityName, geocodeCity, type NewsPlace } from "./news-weather";
+import { setSiteTrade } from "./site-starter";
 import { cleanSoupTopic } from "./soup-client";
-import { DEFAULT_NEWS_BASE, MAX_TOPICS_PER_LANE, NEWS_DEFAULT_TIME, readNewsBase, type NewsFeeling, earnSoupHomeCard, getSoupTaste, snapNewsTime, type NewsPrefs, readNewsFollows, type NewsFollow, type SoupTaste, type SoupTasteState, type SoupWorkTopic } from "./soup-taste";
+import { DEFAULT_NEWS_BASE, MAX_TOPICS_PER_LANE, NEWS_DEFAULT_TIME, readNewsBase, type NewsFeeling, earnSoupHomeCard, getSoupTaste, snapNewsTime, type NewsPrefs, readNewsFollows, readNewsYouTubeList, type NewsFollow, type NewsYouTubeList, type SoupTaste, type SoupTasteState, type SoupWorkTopic } from "./soup-taste";
 import { isRecord } from "./workspace-input";
 import type { Env } from "./types";
 
@@ -27,12 +29,16 @@ export type NewsSettings = {
   base: NewsFeeling[];
   bigStories: boolean;
   follows: NewsFollow[];
+  /** The owner's YouTube subscriptions from their last import, or null (me3-6ptk.26). */
+  youtube: NewsYouTubeList | null;
 };
 
 /** A chip from the owner or the agent: a plain label, on or off, and for work topics the project it follows. */
 export type NewsTopicInput = { label: string; on: boolean; projectId: string | null };
 
 const PATCH_KEYS = new Set(["work", "mine", "lessOf", "city", "country", "time", "notify", "paused", "setUp", "base", "bigStories", "occupation", "follows"]);
+/** Changes to what goes in the paper. Time, notify and pausing don't change today's paper. */
+const ORDER_KEYS = ["work", "mine", "lessOf", "city", "country", "base", "bigStories", "occupation", "follows"];
 const SENTENCE_CASE = /^[a-z]/;
 
 export function newsTopicLabel(word: string, labels: Record<string, string>): string {
@@ -43,7 +49,7 @@ export function newsTopicLabel(word: string, labels: Record<string, string>): st
 export const newsIsSetUp = (state: Pick<SoupTasteState, "taste">) => Boolean(state.taste.news?.setUpAt);
 
 export function defaultNewsPrefs(time: string | null = null): NewsPrefs {
-  return { time: snapNewsTime(time) || NEWS_DEFAULT_TIME, weekendOffsetMinutes: 0, notify: true, paused: false, city: null, cityChosen: false, country: null, lat: null, lon: null, labels: {}, moreWork: [], moreMine: [], lastRating: null, setUpAt: null, base: [...DEFAULT_NEWS_BASE], bigStories: true, occupation: null, follows: [] };
+  return { time: snapNewsTime(time) || NEWS_DEFAULT_TIME, weekendOffsetMinutes: 0, notify: true, paused: false, city: null, cityChosen: false, country: null, lat: null, lon: null, labels: {}, moreWork: [], moreMine: [], lastRating: null, setUpAt: null, orderedAt: null, base: [...DEFAULT_NEWS_BASE], bigStories: true, occupation: null, follows: [] };
 }
 
 /**
@@ -71,7 +77,22 @@ export function describeNewsSettings(state: SoupTasteState): NewsSettings {
     city: prefs.city, country: prefs.country, time: prefs.time, weekendOffsetMinutes: prefs.weekendOffsetMinutes, notify: prefs.notify,
     base: prefs.base, bigStories: prefs.bigStories,
     follows: prefs.follows,
+    youtube: prefs.youtube ?? null,
   };
+}
+
+/**
+ * Keeps the channel list from "Bring in your YouTube" on the owner's own install (me3-6ptk.26), so the
+ * follow sheet shows it next time without signing in to Google again. A new import replaces it.
+ */
+export async function saveNewsYouTube(env: Env, userId: string, channels: NewsYouTubeList["channels"], now = new Date()): Promise<NewsYouTubeList> {
+  const [current, clock] = await Promise.all([getSoupTaste(env, userId), ownerClock(env, userId)]);
+  const youtube = readNewsYouTubeList({ channels, importedAt: now.toISOString() })!;
+  const next: SoupTaste = { ...current.taste, news: { ...(current.taste.news || defaultNewsPrefs(clock.briefingTime)), youtube } };
+  await env.DB.prepare(`INSERT INTO soup_taste(user_id, taste_json, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET taste_json = excluded.taste_json, updated_at = excluded.updated_at`)
+    .bind(userId, JSON.stringify(next), now.toISOString()).run();
+  return youtube;
 }
 
 export function readTopicInputs(value: unknown, label: string): NewsTopicInput[] {
@@ -170,6 +191,7 @@ export function applyNewsPatch(taste: SoupTaste, input: Record<string, unknown>,
     prefs.paused = false;
     prefs.setUpAt ||= (context.now || new Date()).toISOString();
   }
+  if (ORDER_KEYS.some(key => input[key] !== undefined)) prefs.orderedAt = (context.now || new Date()).toISOString();
   return next;
 }
 
@@ -189,6 +211,7 @@ export async function settleOwnerTown(env: Env, userId: string, options: { geoco
 }
 
 /** What the setup sheet shows under "First, let ME3 get to know you". Read only; it stays on the install. */
+/** `goals`: only the ones short and plain enough to become a topic word, offered as dishes the owner can turn on. */
 export type NewsProfile = { work: string | null; mission: string | null; goals: string[] };
 
 /** Goals still open on the Mission, newest wording first; an older single main goal counts as one. */
@@ -207,8 +230,9 @@ export async function getNewsProfile(env: Env, userId: string, occupation: strin
     ownerMeJson(env, userId),
     env.DB.prepare("SELECT mission_statement, settings_json FROM mission_dashboard_settings WHERE user_id = ?").bind(userId).first<{ mission_statement: string | null; settings_json: string | null }>().catch(() => null),
   ]);
-  const statement = mission?.mission_statement?.replace(/\s+/g, " ").trim() || null;
-  return { work: (meJson && publicTrade(meJson)) || occupation || null, mission: statement ? statement.slice(0, 160) : null, goals: goalsFromMission(mission?.settings_json) };
+  // The starter template ("I help [who] …") is not the owner's mission, so setup shows an empty field.
+  const statement = ownedMissionStatement(mission?.mission_statement ?? null)?.replace(/\s+/g, " ").trim() || null;
+  return { work: (meJson && publicTrade(meJson)) || occupation || null, mission: statement ? statement.slice(0, 160) : null, goals: goalsFromMission(mission?.settings_json).filter(goal => cleanSoupTopic(goal) !== null) };
 }
 
 export async function getNewsSettings(env: Env, userId: string, options: { profile?: boolean } = {}): Promise<NewsSettings & { profile?: NewsProfile }> {
@@ -248,6 +272,8 @@ export async function updateNewsSettings(env: Env, userId: string, input: unknow
   await env.DB.prepare(`INSERT INTO soup_taste(user_id, taste_json, set_up_at, updated_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET taste_json = excluded.taste_json, set_up_at = coalesce(soup_taste.set_up_at, excluded.set_up_at), updated_at = excluded.updated_at`)
     .bind(userId, JSON.stringify(next), setUpAt, now.toISOString()).run();
+  // "What you do" lives on the owner's site as me.json's trade; News keeps its own copy for owners without one.
+  if (input.occupation !== undefined) await setSiteTrade(env, userId, next.news?.occupation ?? null).catch(error => console.error("News could not save what you do to the site:", error));
   // Confirming the setup, or adding News back after removing it, puts the card on Home.
   if (input.setUp === true || input.paused === false) await earnSoupHomeCard(env, userId);
   const state = await getSoupTaste(env, userId);
