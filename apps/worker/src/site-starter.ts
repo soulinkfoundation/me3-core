@@ -7,7 +7,8 @@ import { headlineTrade, publicTrade, normalizeSiteTheme, siteThemes, generateSit
 import { validateProfile } from "me3-protocol";
 import { readOwnerMission, saveOwnerMission } from "@me3-core/plugin-mission-control";
 import { buildPublicMe3Profile } from "./public-me-profile";
-import { getSiteImageMetadata, imageDimensions, saveUploadedImageMetadata } from "./site-images";
+import { getSiteImageMetadata, saveUploadedImageMetadata } from "./site-images";
+import { bannerScenePrompt, makeBannerPhoto } from "./site-banner-photo";
 import { createPersistentSite } from "./site-lifecycle";
 import { publishSiteFromSource, syncPublishedProfile } from "./site-publish";
 import {
@@ -38,7 +39,6 @@ export const CLARITY_CALL_TITLE = "Free 30-minute clarity call";
 const ABOUT_FILE = "about.md";
 /** Where the banner ME3 makes for a draft lives. Any other banner is the owner's own and is kept. */
 const DRAFT_BANNER_NAME = "files/draft-banner";
-const DRAFT_BANNER_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 const WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday"] as const;
 const PLATFORM_HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)instagram\.com$/, "instagram"], [/(^|\.)linkedin\.com$/, "linkedin"], [/(^|\.)(x|twitter)\.com$/, "twitter"],
@@ -396,37 +396,20 @@ export async function renderDraftPreviewHtml(env: Env, site: DbSite, theme?: unk
 }
 
 /**
- * A wide photo of the owner's work for the draft's banner, from the scene the agent describes. It is
- * free to the owner (about $0.002 on Workers AI, not counted against their image allowance) and
- * optional: with no scene, no image service, or a failed image, the draft simply has no banner.
- * Returns the banner's path in the site's files.
+ * A wide photo of the owner's work for the draft's banner, from the scene the agent describes. Free to
+ * the owner (see site-banner-photo.ts) and optional: with no scene, no image service, or a failed
+ * image, the draft simply has no banner. Returns the banner's path in the site's files.
  */
 async function draftBanner(env: Env, site: DbSite, scene: string): Promise<string | null> {
-  if (!scene || !env.AI) return null;
-  try {
-    const form = new FormData();
-    // The model garbles any lettering, so the prompt asks for none; an empty room keeps faces out of it.
-    form.set("prompt", `Wide photograph: ${scene}. Nobody in frame, natural light, photorealistic, editorial. No text, no lettering, no signs, no logos.`);
-    form.set("width", "1536");
-    form.set("height", "768");
-    const request = new Request("https://draft-banner.invalid", { method: "POST", body: form });
-    const ai = env.AI as unknown as { run(model: string, input: unknown, options?: unknown): Promise<unknown> };
-    const output = await ai.run(DRAFT_BANNER_MODEL, { multipart: { body: request.body, contentType: request.headers.get("content-type") } }, { signal: AbortSignal.timeout(30_000) });
-    const image = output && typeof output === "object" ? (output as { image?: unknown }).image : null;
-    if (typeof image !== "string") return null;
-    const bytes = Uint8Array.from(atob(image), (char) => char.charCodeAt(0));
-    const buffer = bytes.slice().buffer;
-    const type = bytes[0] === 0x89 && bytes[1] === 0x50 ? "png" : bytes[0] === 0xff && bytes[1] === 0xd8 ? "jpeg" : null;
-    if (!type || !imageDimensions(buffer)) return null;
-    const path = `${DRAFT_BANNER_NAME}.${type === "png" ? "png" : "jpg"}`;
-    await putSiteMediaFile(env, site, `public/${path}`, buffer, `image/${type}`);
-    await saveUploadedImageMetadata(env, site, path, buffer);
-    const manifest = (await loadPublishManifest(env, site.id)) || createEmptyPublishManifest();
-    manifest.assetFiles[path] = await sha256Buffer(buffer);
-    await savePublishManifest(env, site.id, manifest);
-    return path;
-  } catch (error) {
-    console.warn("Draft banner skipped:", error instanceof Error ? error.message : error);
-    return null;
-  }
+  if (!scene) return null;
+  const photo = await makeBannerPhoto(env, bannerScenePrompt(scene));
+  if (!photo) return null;
+  const buffer = photo.bytes.slice().buffer;
+  const path = `${DRAFT_BANNER_NAME}.${photo.type === "png" ? "png" : "jpg"}`;
+  await putSiteMediaFile(env, site, `public/${path}`, buffer, `image/${photo.type}`);
+  await saveUploadedImageMetadata(env, site, path, buffer);
+  const manifest = (await loadPublishManifest(env, site.id)) || createEmptyPublishManifest();
+  manifest.assetFiles[path] = await sha256Buffer(buffer);
+  await savePublishManifest(env, site.id, manifest);
+  return path;
 }

@@ -6,6 +6,7 @@ import { useWizardStore } from "../../stores/wizard";
 import UiIcon from "../UiIcon.vue";
 import Button from "../Button.vue";
 import { loadRandomPhoto } from "../../utils/randomPhoto";
+import { generateBannerPhoto } from "../../api";
 import { bannerCropSpec, bannerOutputSize } from "../../utils/bannerCrop";
 
 const wizard = useWizardStore();
@@ -16,6 +17,10 @@ const tempImageUrl = ref<string | null>(null);
 const showCropper = ref(false);
 const isLoadingRandomBanner = ref(false);
 const randomBannerError = ref<string | null>(null);
+const isGeneratingBanner = ref(false);
+/** Shown when Generate is pressed before the owner has said what they do. */
+const askTrade = ref(false);
+const isBusy = computed(() => isLoadingRandomBanner.value || isGeneratingBanner.value);
 
 function handleFileSelect(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -63,6 +68,49 @@ async function loadRandomBanner() {
       "Couldn't load a random banner right now. Please try again.";
   } finally {
     isLoadingRandomBanner.value = false;
+  }
+}
+
+/** The photo cut to the banner's size from its centre, as the cropper would. */
+async function fitBanner(blob: Blob): Promise<Blob> {
+  const size = bannerOutputSize(cropSpec.value, cropSpec.value.fixed ? 0 : 1536);
+  const bitmap = await createImageBitmap(blob);
+  const scale = Math.max(size.width / bitmap.width, size.height / bitmap.height);
+  const width = size.width / scale, height = size.height / scale;
+  const canvas = document.createElement("canvas");
+  canvas.width = size.width;
+  canvas.height = size.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return blob;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(bitmap, (bitmap.width - width) / 2, (bitmap.height - height) / 2, width, height, 0, 0, size.width, size.height);
+  bitmap.close();
+  return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9)) ?? blob;
+}
+
+/** A photo of what the owner does, made by their ME3 from the basics they filled in. */
+async function generateBanner() {
+  if (isBusy.value) return;
+  randomBannerError.value = null;
+  const { trade, bio, location } = wizard.profile;
+  if (!trade.trim() && !bio.trim()) {
+    askTrade.value = true;
+    return;
+  }
+  isGeneratingBanner.value = true;
+  try {
+    const photo = await generateBannerPhoto({ trade, bio, location });
+    const blob = await fitBanner(photo);
+    wizard.updateProfile({
+      banner: await blobToDataUrl(blob),
+      bannerBlob: blob,
+      bannerOriginalBlob: photo,
+    });
+    askTrade.value = false;
+  } catch (e) {
+    randomBannerError.value = e instanceof Error ? e.message : "Couldn't make a banner right now. Please try again.";
+  } finally {
+    isGeneratingBanner.value = false;
   }
 }
 
@@ -137,11 +185,11 @@ function removeBanner() {
         </span>
 
         <div
-          v-if="isLoadingRandomBanner"
+          v-if="isBusy"
           class="loading-overlay"
           aria-hidden="true"
         >
-          <div class="loading-pill">Loading…</div>
+          <div class="loading-pill">{{ isGeneratingBanner ? "Making your photo…" : "Loading…" }}</div>
         </div>
 
         <button
@@ -165,9 +213,18 @@ function removeBanner() {
           />
         </label>
 
-        <Button color="ghost" size="large" icon-only aria-label="Random banner" :disabled="isLoadingRandomBanner" @click="loadRandomBanner"><UiIcon name="Sparkles" :size="20" /></Button>
+        <Button color="ghost" size="large" icon-only aria-label="Generate a banner of what you do" title="Generate a banner of what you do" :disabled="isBusy" @click="generateBanner"><UiIcon name="Sparkles" :size="20" /></Button>
+        <Button color="ghost" size="large" icon-only aria-label="Random banner" title="Random banner" :disabled="isBusy" @click="loadRandomBanner"><UiIcon name="Shuffle" :size="20" /></Button>
         <Button v-if="wizard.profile.banner" color="ghost" size="large" icon-only aria-label="Remove banner" @click="removeBanner"><UiIcon name="Trash2" :size="20" /></Button>
       </div>
+
+      <form v-if="askTrade" class="banner-trade" @submit.prevent="generateBanner">
+        <label for="banner-trade">What do you do?</label>
+        <div class="banner-trade__row">
+          <input id="banner-trade" :value="wizard.profile.trade" type="text" maxlength="60" placeholder="e.g. Hairdresser" autocomplete="off" @input="wizard.updateProfile({ trade: ($event.target as HTMLInputElement).value })" />
+          <Button type="submit" color="primary" :disabled="isBusy || !wizard.profile.trade.trim()">Generate</Button>
+        </div>
+      </form>
 
       <p v-if="randomBannerError" class="error-hint">{{ randomBannerError }}</p>
     </div>
@@ -201,6 +258,11 @@ function removeBanner() {
   font-size: 28px;
   margin-bottom: 8px;
 }
+
+.banner-trade { display: grid; gap: 8px; width: 100%; max-width: 420px; margin-top: 12px; }
+.banner-trade label { font-weight: 600; }
+.banner-trade__row { display: flex; gap: 8px; }
+.banner-trade__row input { flex: 1; min-width: 0; }
 
 .banner-upload {
   display: flex;
