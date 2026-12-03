@@ -26,6 +26,7 @@ import {
   buildManifestForTest,
   comparePortableArchives,
   exportPortableV1,
+  portableErrorReport,
   resolveCoreInfo,
   restorePortableV1,
   validateArchive,
@@ -333,7 +334,7 @@ test("exports sanitized owner data and restores the exact identity, D1 rows, and
     PROOF_SESSION_SECRET,
   );
   assert.equal(
-    queryScalar(target, "SELECT COUNT(*) FROM install_secrets WHERE name IN ('ME3_CLOUD_OWNER_ID', 'ME3_CLOUD_CORE_TOKEN', 'ME3_MANAGED_CAMPAIGN_CALLBACK_SECRET', 'ME3_MANAGED_AI_BILLING_POLICY', 'ME3_MANAGED_SETUP_SESSION_USED:setup-session-1', 'coding_agent_github_token');"),
+    queryScalar(target, "SELECT COUNT(*) FROM install_secrets WHERE name IN ('ME3_CLOUD_OWNER_ID', 'ME3_CLOUD_CORE_TOKEN', 'ME3_MANAGED_CAMPAIGN_CALLBACK_SECRET', 'ME3_MANAGED_AI_BILLING_POLICY', 'ME3_MANAGED_EMAIL_ADDRESSES', 'ME3_MANAGED_SETUP_SESSION_USED:setup-session-1', 'coding_agent_github_token');"),
     "0",
   );
   assert.equal(readFileSync(join(targetR2, "assistant", "owner", "proof.txt"), "utf8"), "assistant proof\n");
@@ -663,6 +664,7 @@ test("archive omits platform, session, device, and managed-only credentials", ()
   assert.equal(textFiles.includes("managed-write-lease-must-not-export"), false);
   assert.equal(textFiles.includes("managed-billing-must-not-export"), false);
   assert.equal(textFiles.includes("managed-setup-session-must-not-export"), false);
+  assert.equal(textFiles.includes("managed-mailbox-must-not-export"), false);
   assert.equal(textFiles.includes("coding-agent-token-must-not-export"), false);
 });
 
@@ -900,7 +902,19 @@ test("unknown tables, credential fields, and install secret names fail closed", 
       output: join(root, "unknown-secret-archive"),
       passphrase: PROOF_PASSPHRASE,
     }),
-    (error) => error instanceof PortableError && error.code === "SECRET_UNCLASSIFIED",
+    (error) => {
+      assert.ok(error instanceof PortableError);
+      assert.equal(error.code, "SECRET_UNCLASSIFIED");
+      // The CLI report names the unclassified secret so a hosted export failure says which one, never its value.
+      const report = JSON.stringify(portableErrorReport(error));
+      assert.deepEqual(JSON.parse(report), {
+        ok: false,
+        code: "SECRET_UNCLASSIFIED",
+        unknown: ["UNCLASSIFIED_SECRET"],
+      });
+      assert.equal(report.includes("must-fail"), false);
+      return true;
+    },
   );
 
   const invalidSource = cloneSource("invalid-source");

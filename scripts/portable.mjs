@@ -4,6 +4,7 @@ import {
   PortableError,
   comparePortableArchives,
   exportPortableV1,
+  portableErrorReport,
   resolveCoreInfo,
   restorePortableV1,
   validateArchive,
@@ -91,17 +92,7 @@ try {
     process.exitCode = command ? 1 : 0;
   }
 } catch (error) {
-  const portable = error instanceof PortableError;
-  console.error(
-    JSON.stringify(
-      {
-        ok: false,
-        code: portable ? error.code : "UNEXPECTED_ERROR",
-      },
-      null,
-      2,
-    ),
-  );
+  console.error(JSON.stringify(portableErrorReport(error), null, 2));
   process.exitCode = 1;
 }
 
