@@ -4218,6 +4218,29 @@ describe("ME3 Worker auth", () => {
     expect(missing.status).toBe(404);
   });
 
+  it("serves the web app manifest when the asset layer returns immutable headers", async () => {
+    const env = createEnv();
+    env.CORE_WEB_ORIGIN = "https://owner.me3.app";
+    env.CORE_API_ORIGIN = "https://owner.me3.app";
+    env.ASSETS = {
+      fetch: async () => {
+        const response = new Response('{"name":"ME3"}', { headers: { "Content-Type": "application/manifest+json" } });
+        Object.defineProperty(response, "headers", { value: new Proxy(response.headers, {
+          get(target, key) {
+            if (key === "set" || key === "append" || key === "delete") return () => { throw new TypeError("Can't modify immutable headers."); };
+            const value = Reflect.get(target, key);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }) });
+        return response;
+      },
+    } as unknown as Fetcher;
+    const response = await app.fetch(new Request("https://owner.me3.app/manifest.webmanifest"), env);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('{"name":"ME3"}');
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  });
+
   it("sends an unpublished installation to login without serving public content", async () => {
     const env = createEnv();
     addBookableSite(env);

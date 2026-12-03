@@ -583,7 +583,7 @@ onBeforeUnmount(() => {
     <p class="sr-only" role="status">{{ orderAnnouncement }}</p>
     <HomeGreeting :name="auth.user?.name" />
     <PaymentsNeedYou />
-    <p v-if="offline || Object.keys(errors).length" class="home-offline" role="status"><UiIcon name="WifiOff" :size="16" /><span>{{ offline ? 'You’re offline.' : 'Home couldn’t fully refresh.' }} {{ lastRefresh ? `Showing the last available data · ${lastRefresh}.` : 'Connect to refresh Home.' }}</span><button type="button" :disabled="loading" @click="refresh">Try again</button></p>
+    <p v-if="offline || Object.keys(errors).length" class="home-offline" role="status"><UiIcon :name="offline ? 'WifiOff' : 'CircleAlert'" :size="16" /><span>{{ offline ? 'You’re offline.' : 'Some of Home didn’t load.' }} {{ lastRefresh ? `Showing the last available data · ${lastRefresh}.` : offline ? 'Connect to refresh Home.' : 'ME3 had a problem on its side.' }}</span><button type="button" :disabled="loading" @click="refresh">Try again</button></p>
     <!-- Built-in and custom cards share one list. A custom card's face is the install's card spec; its ⋯ drags to reorder
          like every card. vuedraggable needs one root element per item, so no comments inside the item slot. -->
     <draggable :model-value="panelIds" :item-key="(card: PanelId) => card" class="home-grid" handle=".home-card__more" :animation="reducedMotion ? 0 : 160" :delay="250" :delay-on-touch-only="true" :touch-start-threshold="8" ghost-class="home-card--dragging" @update:model-value="setOrder" @start="menu = null">
