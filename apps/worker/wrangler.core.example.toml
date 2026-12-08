@@ -110,6 +110,7 @@ ME3_AI_MODEL = "@cf/zai-org/glm-4.7-flash"
 ME3_AI_CHAT_BACKUP_MODEL = "@cf/zai-org/glm-5.2"
 ME3_VOICE_TRANSCRIPTION_PROVIDER = "cloudflare-whisper"
 ME3_VOICE_TRANSCRIPTION_MODEL = "@cf/openai/whisper-large-v3-turbo"
+ME3_VOICE_STREAMING_MODEL = "@cf/deepgram/nova-3"
 # Optional override for the hosted Soulink assistant chat connector.
 # Defaults to https://soulinkfoundation.org.
 # SOULINK_API_ORIGIN = "https://soulinkfoundation.org"

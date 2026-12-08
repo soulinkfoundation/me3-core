@@ -376,6 +376,7 @@ const {
   toggle: toggleVoiceDictation,
   stop: stopVoiceDictation,
   elapsedLabel: voiceDictationElapsed,
+  interimText: voiceDictationInterim,
 } = useVoiceDictation({
   disabled: () => assistantSending.value,
   filenamePrefix: "assistant-dictation",
@@ -385,6 +386,8 @@ const {
   },
   onTranscript: insertVoiceTranscript,
 });
+// What ME3 has heard so far: phrases already in the draft plus the one still being spoken.
+const voiceDictationHeard = computed(() => `${assistantDraft.value} ${voiceDictationInterim.value}`.trim());
 watch(assistantError, message => { if (message && !siteBuilderMode.value) toastError(message); });
 watch(voiceDictationStatusText, message => { if (message) toastError(message); });
 let assistantAbortController: AbortController | null = null;
@@ -3362,6 +3365,7 @@ function messageFromUnknown(err: unknown, fallback: string) {
         <section v-if="voiceDictationState === 'listening'" class="assistant-listening" role="status" aria-label="ME3 is listening">
           <AgentDog state="listening" :size="72" />
           <strong>Listening…</strong>
+          <p v-if="voiceDictationHeard" class="assistant-listening__heard"><span>{{ voiceDictationHeard }}</span></p>
           <span class="assistant-listening__elapsed">{{ voiceDictationElapsed }}</span>
           <Button color="primary" shape="pill" @click="stopVoiceDictation()">Done</Button>
         </section>
@@ -4072,6 +4076,7 @@ function messageFromUnknown(err: unknown, fallback: string) {
 .starter-prompt:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 3px; }
 .assistant-listening { position: fixed; left: 50%; bottom: max(96px, calc(env(safe-area-inset-bottom, 0px) + 96px)); z-index: 41; display: grid; justify-items: center; gap: 12px; box-sizing: border-box; width: min(720px, calc(100vw - 28px)); padding: 32px 20px 20px; border-radius: 28px; background: var(--ui-surface); box-shadow: var(--ui-shadow-md); transform: translateX(-50%); }
 .assistant-listening strong { margin-top: 8px; font-size: 20px; font-weight: 600; }
+.assistant-listening__heard { display: flex; flex-direction: column-reverse; max-height: 4.5em; margin: 0; overflow: hidden; color: var(--ui-text); font-size: 16px; line-height: 1.5; text-align: center; overflow-wrap: anywhere; }
 .assistant-listening__elapsed { color: var(--ui-text-muted); font-variant-numeric: tabular-nums; }
 .assistant-listening .button { min-width: 100px; }
 

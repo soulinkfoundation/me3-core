@@ -435,14 +435,15 @@ app.use("*", async (c, next) => {
   }
 });
 
-app.use(
-  "*",
-  cors({
-    origin: (origin, c) => getCorsOrigin(c.env, c.req.url, origin),
-    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allowHeaders: ["Content-Type", "Authorization"],
-    credentials: true,
-  }),
+const corsMiddleware = cors({
+  origin: (origin, c) => getCorsOrigin(c.env, c.req.url, origin),
+  allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+  allowHeaders: ["Content-Type", "Authorization"],
+  credentials: true,
+});
+// A WebSocket upgrade response is immutable and CORS does not apply to it.
+app.use("*", (c, next) =>
+  c.req.header("Upgrade")?.toLowerCase() === "websocket" ? next() : corsMiddleware(c, next),
 );
 
 // Owner app static files (Vite output, icons, brand images) never depend on
@@ -471,11 +472,13 @@ app.use("*", async (c, next) => {
 app.use("*", async (c, next) => {
   const startedAt = Date.now();
   await next();
+  if (c.res.status === 101) return;
   c.res.headers.append("Server-Timing", `worker;dur=${Date.now() - startedAt}`);
 });
 
 app.use("*", async (c, next) => {
   await next();
+  if (c.res.status === 101) return;
   await applyResponseSecurityHeaders(c);
 });
 

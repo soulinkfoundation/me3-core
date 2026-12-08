@@ -48,6 +48,8 @@ export default defineConfig({
           '/api': {
             target: remoteApiUrl?.origin || localApiOrigin,
             changeOrigin: true,
+            // Live dictation streams audio over /api/assistant/voice/stream.
+            ws: true,
             bypass: remoteApiUrl
               ? (req, res) => {
                   if (!isBlockedRemoteDevRequest(req.method, req.url)) return

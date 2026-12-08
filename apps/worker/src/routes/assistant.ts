@@ -49,6 +49,7 @@ import { isCorePluginEnabled } from "../plugins";
 import { normalizeNullableText } from "../sites";
 import {
   VoiceDictationInputError,
+  openVoiceDictationStream,
   transcribeVoiceDictation,
 } from "../voice-dictation";
 import type { AppContext, AppHono } from "../http/types";
@@ -356,6 +357,27 @@ export function registerAssistantRoutes(app: AppHono, deps: AssistantRouteDeps) 
         ownerId,
       });
       return c.json({ ok: true, ...result });
+    } catch (error) {
+      if (error instanceof VoiceDictationInputError) {
+        return c.json({ ok: false, error: error.message }, error.status as any);
+      }
+      throw error;
+    }
+  });
+
+  // Live dictation: the browser streams microphone PCM over this socket and
+  // receives transcript events as the owner speaks. The session cookie is
+  // SameSite=Lax, so another site cannot open it on the owner's behalf.
+  app.get("/api/assistant/voice/stream", async (c) => {
+    const ownerId = await requireOwner(c);
+    if (!ownerId) return unauthorized(c);
+    if (c.req.header("Upgrade")?.toLowerCase() !== "websocket") {
+      return c.json({ ok: false, error: "Expected a WebSocket upgrade" }, 426);
+    }
+
+    const language = c.req.query("language")?.trim();
+    try {
+      return await openVoiceDictationStream(c.env, { language: language || null, ownerId });
     } catch (error) {
       if (error instanceof VoiceDictationInputError) {
         return c.json({ ok: false, error: error.message }, error.status as any);

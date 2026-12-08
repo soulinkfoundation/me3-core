@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Env } from "./types";
 import {
   VoiceDictationInputError,
+  openVoiceDictationStream,
   transcribeVoiceDictation,
 } from "./voice-dictation";
 
@@ -84,5 +85,66 @@ describe("voice dictation", () => {
         new Blob(["audio"], { type: "audio/webm" }),
       ),
     ).rejects.toBeInstanceOf(VoiceDictationInputError);
+  });
+
+  describe("live stream", () => {
+    const upgraded = () => ({ status: 101, webSocket: {} }) as unknown as Response;
+
+    it("opens a live 16 kHz PCM session with interim results", async () => {
+      const response = upgraded();
+      const run = vi.fn().mockResolvedValue(response);
+
+      const result = await openVoiceDictationStream({ AI: { run } } as unknown as Env, { language: "en-GB" });
+
+      expect(result).toBe(response);
+      expect(run).toHaveBeenCalledWith(
+        "@cf/deepgram/nova-3",
+        {
+          encoding: "linear16",
+          sample_rate: "16000",
+          interim_results: "true",
+          punctuate: "true",
+          language: "en-GB",
+        },
+        { websocket: true, gateway: { id: "default" } },
+      );
+    });
+
+    it("uses the configured streaming model", async () => {
+      const run = vi.fn().mockResolvedValue(upgraded());
+      await openVoiceDictationStream({ AI: { run }, ME3_VOICE_STREAMING_MODEL: "@cf/example/live" } as unknown as Env);
+      expect(run.mock.calls[0][0]).toBe("@cf/example/live");
+      expect(run.mock.calls[0][1]).not.toHaveProperty("language");
+    });
+
+    it("reports setup required when Workers AI is unavailable", async () => {
+      await expect(openVoiceDictationStream({} as Env)).rejects.toMatchObject({ status: 503 });
+    });
+
+    it("does not stream for a provider that is not Cloudflare", async () => {
+      await expect(
+        openVoiceDictationStream({ AI: { run: vi.fn() }, ME3_VOICE_TRANSCRIPTION_PROVIDER: "local-whisper" } as unknown as Env),
+      ).rejects.toMatchObject({ status: 501 });
+    });
+
+    it("tries once more when the provider is briefly at capacity", async () => {
+      const response = upgraded();
+      const run = vi.fn()
+        .mockResolvedValueOnce(new Response("busy", { status: 429 }))
+        .mockResolvedValueOnce(response);
+      await expect(openVoiceDictationStream({ AI: { run } } as unknown as Env)).resolves.toBe(response);
+      expect(run).toHaveBeenCalledTimes(2);
+
+      run.mockReset().mockResolvedValue(new Response("busy", { status: 429 }));
+      await expect(openVoiceDictationStream({ AI: { run } } as unknown as Env)).rejects.toMatchObject({ status: 502 });
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+
+    it("fails clearly when the provider does not open a socket", async () => {
+      const run = vi.fn().mockResolvedValue(new Response("nope", { status: 400 }));
+      await expect(openVoiceDictationStream({ AI: { run } } as unknown as Env)).rejects.toMatchObject({ status: 502 });
+      run.mockRejectedValue(new Error("model unavailable"));
+      await expect(openVoiceDictationStream({ AI: { run } } as unknown as Env)).rejects.toMatchObject({ status: 502 });
+    });
   });
 });

@@ -112,6 +112,8 @@ export interface Env {
   ME3_AI_IMAGE_GENERATION_MODEL?: string;
   ME3_VOICE_TRANSCRIPTION_PROVIDER?: string;
   ME3_VOICE_TRANSCRIPTION_MODEL?: string;
+  /** Live dictation model (WebSocket); defaults to @cf/deepgram/nova-3. */
+  ME3_VOICE_STREAMING_MODEL?: string;
   ME3_EMAIL_DEFAULT_PROVIDER?: string;
   /** "off" skips brand avatar fetches for mail senders (tests, air-gapped installs). */
   ME3_MAIL_AVATARS?: string;

@@ -23,6 +23,10 @@ type CloudflareWhisperResponse = {
 
 const DEFAULT_PROVIDER_ID: VoiceTranscriptionProviderId = "cloudflare-whisper";
 const DEFAULT_CLOUDFLARE_WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo";
+const DEFAULT_CLOUDFLARE_STREAMING_MODEL = "@cf/deepgram/nova-3";
+/** The web app sends 16 kHz mono signed 16-bit PCM; keep both ends in step. */
+export const VOICE_DICTATION_STREAM_SAMPLE_RATE = 16_000;
+const LIVE_SESSION_RETRY_DELAY_MS = 400;
 export const VOICE_DICTATION_MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 
 export class VoiceDictationInputError extends Error {
@@ -61,6 +65,77 @@ export async function transcribeVoiceDictation(
   return transcribeWithCloudflareWhisper(env, audio, options);
 }
 
+/**
+ * Opens a live transcription session and returns the provider's WebSocket
+ * upgrade response for the Worker to hand straight to the browser: PCM frames
+ * go up, transcript events come down as the owner speaks.
+ */
+export async function openVoiceDictationStream(
+  env: Env,
+  options: { language?: string | null; ownerId?: string | null } = {},
+): Promise<Response> {
+  const providerId = normalizeProviderId(env.ME3_VOICE_TRANSCRIPTION_PROVIDER);
+  if (providerId !== "cloudflare-whisper") {
+    throw new VoiceDictationInputError(
+      `${providerId} live voice transcription is not available in this Core build yet`,
+      501,
+    );
+  }
+  if (!env.AI) {
+    throw new VoiceDictationInputError("Cloudflare Workers AI is not configured", 503);
+  }
+
+  const model =
+    typeof env.ME3_VOICE_STREAMING_MODEL === "string" && env.ME3_VOICE_STREAMING_MODEL.trim()
+      ? env.ME3_VOICE_STREAMING_MODEL.trim()
+      : DEFAULT_CLOUDFLARE_STREAMING_MODEL;
+  // A live session's settings travel as query values, so every one is a string.
+  const input = {
+    encoding: "linear16",
+    sample_rate: String(VOICE_DICTATION_STREAM_SAMPLE_RATE),
+    interim_results: "true",
+    // Punctuation only: smart_format rewrites spoken times and numbers ("three o'clock" became "03:00").
+    punctuate: "true",
+    ...(options.language ? { language: options.language } : {}),
+  };
+
+  const gatewayId = await resolveGatewayId(env, options.ownerId);
+  // The binding's types describe the batch call; a live session takes only the stream settings.
+  const ai = env.AI as unknown as {
+    run(model: string, input: unknown, options: unknown): Promise<Response>;
+  };
+
+  // Cloudflare answers 429 when it is briefly at capacity; a second try usually
+  // gets through, and the browser holds the audio while it waits.
+  for (let attempt = 1; ; attempt += 1) {
+    let response: Response;
+    try {
+      response = await ai.run(model, input, { websocket: true, gateway: { id: gatewayId } });
+    } catch (error) {
+      console.error("[voice-dictation] live session failed to open", error);
+      throw new VoiceDictationInputError("Live transcription is unavailable", 502);
+    }
+    if (response?.status === 101 && response.webSocket) return response;
+
+    const detail = response instanceof Response ? await response.text().catch(() => "") : "";
+    console.error("[voice-dictation] live session refused", response?.status, detail.slice(0, 300));
+    if (response?.status !== 429 || attempt >= 2) {
+      throw new VoiceDictationInputError("Live transcription is unavailable", 502);
+    }
+    await new Promise((resolve) => setTimeout(resolve, LIVE_SESSION_RETRY_DELAY_MS));
+  }
+}
+
+async function resolveGatewayId(env: Env, ownerId?: string | null): Promise<string> {
+  if (env.ME3_DEPLOYMENT_MODE?.trim().toLowerCase() === "managed") {
+    return env.CLOUDFLARE_AI_GATEWAY_ID?.trim() || "default";
+  }
+  const aiGateway = ownerId
+    ? await getAiGatewayRuntimeConfig(env, ownerId).catch(() => null)
+    : null;
+  return aiGateway?.gatewayId || "default";
+}
+
 function normalizeProviderId(value: unknown): VoiceTranscriptionProviderId {
   if (typeof value !== "string" || !value.trim()) return DEFAULT_PROVIDER_ID;
   const normalized = value.trim().toLowerCase();
@@ -94,13 +169,8 @@ async function transcribeWithCloudflareWhisper(
           ...(options.language ? { language: options.language } : {}),
         };
 
-  const aiGateway = options.ownerId
-    ? await getAiGatewayRuntimeConfig(env, options.ownerId).catch(() => null)
-    : null;
   const response = await env.AI.run(model, input, {
-    gateway: { id: env.ME3_DEPLOYMENT_MODE?.trim().toLowerCase() === "managed"
-      ? env.CLOUDFLARE_AI_GATEWAY_ID?.trim() || "default"
-      : aiGateway?.gatewayId || "default" },
+    gateway: { id: await resolveGatewayId(env, options.ownerId) },
   }) as CloudflareWhisperResponse;
   const text = normalizeTranscriptText(response.text);
   if (!text) {
