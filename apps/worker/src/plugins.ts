@@ -1269,6 +1269,7 @@ const JOURNAL_PLUGIN: CorePluginManifestSummary = {
     "journal.entries.manage",
     "journal.entries.read",
     "journal.notes.read",
+    "journal.notes.save",
   ],
   permissions: [
     {
@@ -1391,6 +1392,17 @@ const JOURNAL_PLUGIN: CorePluginManifestSummary = {
         negative: ["Read today's Journal entry."],
       },
     }),
+    agentTool({
+      id: "journal.notes.save",
+      label: "Save Notes",
+      sideEffect: "write_internal_active",
+      approvalMode: "none",
+      auditEventKind: "journal_note_saved",
+      examples: {
+        positive: ["Fix the typos in my article.", "Add this paragraph to my launch note."],
+        negative: ["Read my article about agent context."],
+      },
+    }),
   ],
   secrets: [],
   migrations: [
@@ -1403,7 +1415,7 @@ const JOURNAL_PLUGIN: CorePluginManifestSummary = {
   notes: [
     "Bundled through @me3-core/plugin-journal as a first-party Core package.",
     "Journal owns private owner-scoped writing entries and connects with task and project workflows.",
-    "Assistant reads use the explicit owner-scoped core.journal.read capability; Journal writes remain owner-controlled.",
+    "Assistant reads and saves use explicit owner-scoped core.journal capabilities for daily entries and Notes; replacing a whole entry or note needs the owner's approval.",
   ],
 };
 
