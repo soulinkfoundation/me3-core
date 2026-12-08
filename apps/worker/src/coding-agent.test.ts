@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDomainTools } from "../../../packages/agent/src/tools";
+import { TOOL_LOADER_NAME, withToolLoader } from "../../../packages/agent/src/tool-groups";
 import type { AgentToolContext } from "../../../packages/agent/src/types";
 import { codingTaskStatus, connectCodingAgent, createCodingAgentServices, getCodingAgentConnection } from "./coding-agent";
 import type { Env } from "./types";
@@ -127,5 +128,15 @@ describe("Send to Claude", () => {
     expect(result.tasks).toEqual([expect.objectContaining({ repository: "soulinkfoundation/me3-ios", number: 7, status: "pull_request", link: "https://github.com/soulinkfoundation/me3-ios/pull/8" })]);
     const search = calls.find(call => call.path === "/search/issues");
     expect(search).toBeDefined();
+  });
+});
+
+// Failure mode: ME3 tells the owner it cannot do something and the gap is never reported, so it stays.
+describe("reporting what ME3 cannot do", () => {
+  it("tells the model to offer the gap to Claude, and how to write it without the owner's content", () => {
+    const tools = createDomainTools();
+    const loader = withToolLoader(tools).find(tool => tool.name === TOOL_LOADER_NAME)!;
+    expect(loader.description).toMatch(/coding = .*ME3 itself cannot do.*offer.*send the gap to Claude/);
+    expect(tools.find(tool => tool.name === "core_coding_send")).toMatchObject({ approval: "required", description: expect.stringMatching(/ME3 itself could not do.*never the owner's own words/) });
   });
 });

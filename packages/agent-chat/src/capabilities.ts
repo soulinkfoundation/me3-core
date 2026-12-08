@@ -2538,7 +2538,7 @@ export const CORE_CHAT_CAPABILITIES = [
     pluginId: null,
     ownerFacingLabel: "Send work to Claude",
     summary:
-      "Hand a coding task to Claude Code in one of the owner's GitHub repositories by opening an issue that mentions @claude. Claude works on a branch and a pull request is opened for the owner to review and merge. Write a short, self-contained brief from the conversation and project context; never include email, journal, contacts, money or other private data. Requires owner approval.",
+      "Hand a coding task to Claude Code in one of the owner's GitHub repositories by opening an issue that mentions @claude. Claude works on a branch and a pull request is opened for the owner to review and merge. Write a short, self-contained brief from the conversation and project context; never include email, journal, contacts, money or other private data. To report something ME3 itself could not do, pick the repository that holds ME3's code and write the brief as: what the owner asked for in general terms, which tool was missing or fell short and what it can do today, and the behaviour wanted; describe the kind of content, never the owner's own words or writing. Requires owner approval.",
     category: "provider",
     handler: {
       surface: "chat",
@@ -2568,7 +2568,7 @@ export const CORE_CHAT_CAPABILITIES = [
     },
     auditEventKind: "core_coding_sent",
     examples: {
-      positive: ["Send this to Claude for me3-ios: the journal save button flickers.", "Ask Claude to fix the typo on the pricing page in me3-core."],
+      positive: ["Send this to Claude for me3-ios: the journal save button flickers.", "Ask Claude to fix the typo on the pricing page in me3-core.", "Yes, send that gap to Claude so you can do it next time."],
       negative: ["What is Claude?", "Draft an email to Claude Smith."],
     },
     chat: {
