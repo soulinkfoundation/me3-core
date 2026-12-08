@@ -60,6 +60,11 @@ export interface Env {
   ME3_AGENT_LEAN_TOOLS?: string;
   /** Model steps allowed per turn, 2 to 30; unset keeps the default of 30. */
   ME3_AGENT_MAX_STEPS?: string;
+  /**
+   * "Tell the ME3 team" reports of things ME3 could not do. Managed installations send them unless this is
+   * "off"; any other installation sends them only when this is set ("on", or the plan name to report).
+   */
+  ME3_GAP_REPORTS?: string;
   /** Added to the agent's system prompt: what the owner's plan does not include. */
   ME3_AGENT_PLAN_NOTE?: string;
   /**

@@ -120,6 +120,8 @@ export class Me3FreeUser extends Me3Agent {
       ME3_USER_AGENT: undefined,
       ME3_DEPLOYMENT_MODE: "self_hosted",
       ME3_AGENT_TOOL_ALLOWLIST: freeToolAllowlist({ news }),
+      // Free owners can tell the ME3 team when their ME3 could not do something.
+      ME3_GAP_REPORTS: "free",
       // Home cards show only tasks, reminders and goals (plus habits and counters); money and bookings are paid.
       ME3_HOME_CARDS: "free",
       // Show me around tours the free plan: Home, the calendar, a reminder and the free me3.app page.

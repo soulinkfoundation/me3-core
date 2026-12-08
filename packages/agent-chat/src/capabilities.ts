@@ -2533,6 +2533,36 @@ export const CORE_CHAT_CAPABILITIES = [
     },
   }),
   defineCoreChatCapability({
+    id: "core.feedback.gap_report",
+    owner: "core",
+    pluginId: null,
+    ownerFacingLabel: "Tell the ME3 team",
+    summary:
+      "Report to the ME3 team something ME3 itself could not do. When the owner asks for something no tool covers, or a tool cannot do it properly, say plainly what you cannot do and offer in one line to tell the ME3 team so it can be added; call this only after they agree. Not for things the owner's plan does not include, things that need setup or a connection, or a one-off error. Describe the kind of request and content in general terms: never include the owner's own words, writing, names, email, money or other private data. Requires owner approval.",
+    category: "assistant",
+    handler: { surface: "chat", route: "core.feedback.gap_report" },
+    sideEffect: "external_write",
+    approvalMode: "approval_required",
+    requiresSetup: [],
+    inputSchema: {
+      type: "object",
+      required: ["area", "asked", "missing"],
+      properties: {
+        area: { type: "string", enum: ["journal", "tasks", "calendar", "email", "people", "sites", "payments", "news", "home", "other"], description: "The part of ME3 the request belongs to." },
+        asked: { type: "string", description: "What the owner wanted, in general terms and under 300 characters, e.g. \"Fix typos in a note\"." },
+        missing: { type: "string", description: "What ME3 could not do and what it can do today, under 300 characters, e.g. \"Notes can be read but not changed\"." },
+        wanted: { type: "string", description: "Optional: the behaviour that would have helped, under 300 characters." },
+      },
+      additionalProperties: false,
+    },
+    auditEventKind: "core_feedback_gap_reported",
+    examples: {
+      positive: ["Yes, tell the ME3 team you couldn't do that.", "Report that to ME3 so it gets added."],
+      negative: ["Why can't you send email on my plan?", "Send this to Claude."],
+    },
+    chat: { intentKind: "write_action", sideEffectLevel: "write" },
+  }),
+  defineCoreChatCapability({
     id: "core.coding.send",
     owner: "core",
     pluginId: null,

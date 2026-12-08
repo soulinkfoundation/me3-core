@@ -133,6 +133,8 @@ export interface AgentDomainServices {
   cards?: AgentHomeCardServices;
   soup?: AgentSoupServices;
   coding?: AgentCodingServices;
+  /** Reports to the ME3 team about something ME3 could not do; absent where the installation does not send them. */
+  feedback?: { reportGap(input: { area: string; asked: string; missing: string; wanted: string }, signal: AbortSignal): Promise<void> };
   quotes?: { save(input: Record<string, unknown>, options?: { signal?: AbortSignal; authorization?: import("../owner-create-intent").OwnerCreateAuthorization }): Promise<unknown> };
   mailbox?: AgentMailboxServices;
   scheduling?: AgentSchedulingServices;

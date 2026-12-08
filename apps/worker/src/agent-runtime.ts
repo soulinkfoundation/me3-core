@@ -1,6 +1,7 @@
 import { shareOwnerSitePost } from "./social-site-share";
 import { AGENT_CONTEXT_LIMITS, appendAgentStreamEvent, buildAgentSystemMessages, coalesceAgentStreamEvents, createCloudflareModel, isModelRequestRejected, createIntentVerifierFromModel, createD1TurnStore, runAgentTurn, type AgentToolContext, type AgentMessage, type AgentModel, type AgentTurnResult, type AgentUsage } from "../../../packages/agent/src";
 import { createCodingAgentServices } from "./coding-agent";
+import { createGapReportServices } from "./gap-reports";
 import { leanToolGroupsFor, toolAllowedByEnv, withLeanToolGroups } from "./agent-tool-allowlist";
 import { agentMaxSteps, agentPlanNote } from "./agent-plan-limits";
 import { createDomainTools, type AgentDomainServices } from "../../../packages/agent/src/tools";
@@ -333,6 +334,7 @@ async function newAgentServices(env:Env,ownerId:string,computerHost?:ComputerJob
     sites:{draft:input=>draftStarterSite(env,ownerId,input),publish:()=>publishStarterSite(env,ownerId),domainOptions:query=>getAgentDomainOffer(env,ownerId,query)},
     cards:createAgentHomeCardServices(env,ownerId),
     coding:await createCodingAgentServices(env),
+    feedback:createGapReportServices(env),
     soup:createAgentSoupServices(env,ownerId),
     socialShare:{shareSitePost:async input=>{const result=await shareOwnerSitePost(env,ownerId,input);return{postId:result.post.post.id,created:result.created,platforms:result.post.versions.map(version=>version.platform)};}},
   };
@@ -354,6 +356,8 @@ export function isToolAvailable(name:string,services:AgentDomainServices):boolea
   if(name.startsWith("core_news_"))return Boolean(services.soup);
   if(name==="core_social_site_post_share")return Boolean(services.socialShare);
   if(name.startsWith("core_coding_"))return Boolean(services.coding);
+  // A developer install sends gaps straight to Claude instead.
+  if(name.startsWith("core_feedback_"))return Boolean(services.feedback)&&!services.coding;
   if(name==="core_scheduling_approve")return Boolean(services.scheduling?.approve);
   if(name==="core_scheduling_decline")return Boolean(services.scheduling?.decline);
   return true;
