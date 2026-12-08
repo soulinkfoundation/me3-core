@@ -32,6 +32,19 @@ export function withGratitudeText(body: string, format: string, key: GratitudeKe
   return body.trim() ? `${body.trimEnd()}\n\n${section}` : section;
 }
 
+// The lines as the day's writing holds them now, so an owner who edits or clears that section changes the lines too.
+export function gratitudeFromText(body: string, format: string, key: GratitudeKey): string[] {
+  const title = sectionTitles[key];
+  if (format === "html") {
+    const list = body.match(new RegExp(`<h[1-6][^>]*>\\s*${title}\\s*</h[1-6]>\\s*<ol[^>]*>([\\s\\S]*?)</ol>`))?.[1] || "";
+    const items = [...list.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)].map(item => item[1].replace(/<[^>]+>/g, " "));
+    const text = items.map(line => line.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim());
+    return gratitudeLines(text.filter(Boolean));
+  }
+  const section = body.match(new RegExp(`^#{1,6} ${title}[ \\t]*\\n(?:[ \\t]*\\n)*((?:\\d+[.)] .*(?:\\n|$))*)`, "m"))?.[1] || "";
+  return gratitudeLines(section.split("\n").map(line => line.replace(/^\d+[.)] /, "").trim()).filter(Boolean));
+}
+
 // Writes the given lists into the day's writing. gratitudeInBody marks a day whose lines are already there, so a
 // section the owner deletes from the page isn't added back when the page is opened again.
 export async function syncGratitudeText(env: Env, userId: string, date: string, keys: GratitudeKey[]) {
@@ -70,11 +83,17 @@ export async function getGratitudeSettings(env: Env, userId: string) {
 export async function getGratitudeState(env: Env, userId: string, now = new Date()) {
   const clock = await ownerLocalClock(env, userId, now);
   const [rows, quote, settings] = await Promise.all([
-    env.DB.prepare("SELECT entry_date, metadata_json FROM journal_entries WHERE user_id = ? AND entry_date >= ? AND entry_date <= ? AND archived_at IS NULL").bind(userId, addDaysToDateString(clock.date, -6), clock.date).all<{ entry_date: string; metadata_json: string }>(),
+    env.DB.prepare("SELECT entry_date, body, body_format, metadata_json FROM journal_entries WHERE user_id = ? AND entry_date >= ? AND entry_date <= ? AND archived_at IS NULL").bind(userId, addDaysToDateString(clock.date, -6), clock.date).all<{ entry_date: string; body: string | null; body_format: string; metadata_json: string }>(),
     getTodayQuote(env, userId, now),
     getGratitudeSettings(env, userId),
   ]);
-  const metadata = new Map((rows.results || []).map(row => [row.entry_date, parseJsonRecord(row.metadata_json)]));
+  // Once a day's lines are in its writing, the writing is what counts: lines the owner cleared from the page are gone.
+  const metadata = new Map((rows.results || []).map(row => {
+    const saved = parseJsonRecord(row.metadata_json);
+    if (!saved.gratitudeInBody) return [row.entry_date, saved];
+    const body = row.body || "";
+    return [row.entry_date, { ...saved, gratitude: gratitudeFromText(body, row.body_format, "gratitude"), goodThings: gratitudeFromText(body, row.body_format, "goodThings") }];
+  }));
   const today = metadata.get(clock.date);
   return { ...clock, quote, gratitude: gratitudeLines(today?.gratitude), goodThings: gratitudeLines(today?.goodThings), settings,
     days: Array.from({ length: 7 }, (_, i) => {

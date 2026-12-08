@@ -531,3 +531,16 @@ export const api = {
     })
   },
 }
+
+/** A banner photo of what the owner does, made by their ME3 (free, a few a day). Throws with ME3's message when it can't. */
+export async function generateBannerPhoto(input: { trade?: string; bio?: string; location?: string }): Promise<Blob> {
+  const response = await fetch(`${API_BASE}/sites/banner-photo`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(input),
+  })
+  if (response.ok && response.headers.get('Content-Type')?.startsWith('image/')) return response.blob()
+  const data = await response.json().catch(() => ({})) as { error?: unknown }
+  throw new Error(typeof data.error === 'string' && data.error ? data.error : "Couldn't make a banner right now. Please try again.")
+}

@@ -22,6 +22,8 @@ const FREE_API_PREFIXES = [
 const FREE_SOULINK_PATHS = ["/api/soulink/setup", "/api/soulink/status", "/api/soulink/disconnect", "/api/soulink/provision/verify", "/api/soulink/contacts/sync"];
 // News, plus the public page ME3 Cloud returns to after Connect YouTube (news-youtube.ts).
 const NEWS_API_PREFIXES = ["/api/news", "/api/soup", "/api/news-connect/youtube/callback"];
+// The town search behind News setup's "Where you live" and the paper's town picker. Read only.
+const NEWS_READ_PATHS = ["/api/locations/search"];
 // Inside an allowed area but not free. Chat photos are free (/api/assistant/attachments): Core takes photos
 // only and the user's own storage caps their size (free-user.ts). Subscribed calendars (a private iCal link,
 // or Google and Outlook connected through ME3 Cloud) are free: they live in the user's own database.
@@ -54,6 +56,7 @@ export function freeApiAccess(method: string, path: string, options: FreePolicyO
     return requests.every((entry) => typeof entry === "string" && entry !== "/api/batch" && freeApiAccess("GET", entry, options) === "allow") ? "allow" : "upgrade";
   }
   if (FREE_SOULINK_PATHS.includes(pathname)) return "allow";
+  if (options.news && NEWS_READ_PATHS.includes(pathname)) return method === "GET" ? "allow" : "upgrade";
   if (BLOCKED_API_PREFIXES.some((prefix) => under(pathname, prefix))) return "upgrade";
   const allowed = options.news ? [...FREE_API_PREFIXES, ...NEWS_API_PREFIXES] : FREE_API_PREFIXES;
   return allowed.some((prefix) => under(pathname, prefix)) ? "allow" : "upgrade";

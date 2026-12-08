@@ -1954,12 +1954,10 @@ function applyOwnerAppAssetCachePolicy(
   response: Response,
   pathname: string,
 ): Response {
-  if (response.status < 200 || response.status >= 400) return response;
-  const cacheControl = ownerAppAssetCacheControl(pathname);
-  if (!cacheControl) return response;
-
+  // Always copy: the asset layer's headers are immutable, and callers add security headers.
   const headers = new Headers(response.headers);
-  headers.set("Cache-Control", cacheControl);
+  const cacheControl = response.status >= 200 && response.status < 400 ? ownerAppAssetCacheControl(pathname) : null;
+  if (cacheControl) headers.set("Cache-Control", cacheControl);
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { backfillGratitudeText, getGratitudeState, updateGratitudeLines, updateGratitudeSettings, dispatchDueGratitudeReminders, withGratitudeText } from "./gratitude";
+import { backfillGratitudeText, getGratitudeState, gratitudeFromText, updateGratitudeLines, updateGratitudeSettings, dispatchDueGratitudeReminders, withGratitudeText } from "./gratitude";
 import { getBriefingQuote } from "./quotes";
 import { notifyCalendarItemDue, notifyDailyBriefingReady } from "./push-notifications";
 import { dispatchDueMorningCalendarPushes } from "./morning-calendar-push";
@@ -66,6 +66,20 @@ describe("Gratitude persistence and reminders", () => {
     const markdown = "Morning\n\n### Three good things\n\n1. Gym\n2. Coffee\n\nEvening";
     expect(withGratitudeText(markdown, "markdown", "goodThings", ["Walk"])).toBe("Morning\n\n### Three good things\n\n1. Walk\n\nEvening");
     expect(withGratitudeText(markdown, "markdown", "goodThings", [])).toBe("Morning\n\nEvening");
+  });
+
+  // Failure modes: lines the owner cleared from the page still counted, so the game finds today "full" and adds nothing.
+  it("reads a day's lines from its writing once they live there", async () => {
+    expect(gratitudeFromText("<p>x</p><h3>Three good things</h3><ol><li><p>Tea &amp; cake</p></li><li><p>Rain</p></li></ol>", "html", "goodThings")).toEqual(["Tea & cake", "Rain", ""]);
+    expect(gratitudeFromText("Morning\n\n### Three good things\n\n1. Gym\n2. Coffee\n\nEvening", "markdown", "goodThings")).toEqual(["Gym", "Coffee", ""]);
+    expect(gratitudeFromText("<p></p>", "html", "goodThings")).toEqual(["", "", ""]);
+    const f = fixture();
+    await updateGratitudeLines(f.env, "owner", { date: "2026-10-13", goodThings: ["Test", "Test", "Test"] }, evening);
+    expect((await getGratitudeState(f.env, "owner", evening)).goodThings).toEqual(["Test", "Test", "Test"]);
+    f.raw.exec("UPDATE journal_entries SET body = '<p></p>'");
+    expect((await getGratitudeState(f.env, "owner", evening)).goodThings).toEqual(["", "", ""]);
+    await updateGratitudeLines(f.env, "owner", { date: "2026-10-13", goodThings: ["Walk"] }, evening);
+    expect((await getGratitudeState(f.env, "owner", evening)).goodThings).toEqual(["Walk", "", ""]);
   });
 
   it("moves an older day's lines into its writing once, and not again after the owner deletes them", async () => {

@@ -59,6 +59,14 @@ describe("free tier policy", () => {
     expect(freeApiAccess("GET", "/api/news/today", { news: true })).toBe("allow");
   });
 
+  it("allows the town search News setup asks for where you live, read only and only with News", () => {
+    expect(freeApiAccess("GET", "/api/locations/search?q=Galway&limit=6", { news: true })).toBe("allow");
+    expect(freeApiAccess("GET", "/api/locations/search", { news: false })).toBe("upgrade");
+    expect(freeApiAccess("POST", "/api/locations/search", { news: true })).toBe("upgrade");
+    expect(freeApiAccess("GET", "/api/locations/other", { news: true })).toBe("upgrade");
+    expect(freeApiAccess("POST", "/api/batch", { news: true }, { requests: ["/api/locations/search?q=Galway"] })).toBe("allow");
+  });
+
   it("limits the agent to free tools", () => {
     const env = { ME3_AGENT_TOOL_ALLOWLIST: freeToolAllowlist({ news: false }) };
     for (const name of ["core_mission_task_create", "core_journal_save", "core_calendar_event_create", "core_reminders_create", "core_memory_search", "core_tools_load", "core_contacts_search", "core_messages_draft", "core_cards_create", "core_cards_act", "core_images_generate"]) expect(toolAllowedByEnv(env, name), name).toBe(true);

@@ -1,4 +1,5 @@
 import { getJournalDay, updateJournalDay, JournalConflictError, requireJournalDateKey } from "./day";
+import { applyJournalAgentEdits, escapeHtml, type JournalAgentEdit } from "./agent-edits";
 import type { JournalBodyFormat } from "./schema";
 
 export async function saveJournalDayForAgent(
@@ -6,8 +7,9 @@ export async function saveJournalDayForAgent(
   userId: string,
   input: {
     date: string;
-    mode: "create" | "append" | "replace";
-    body: string;
+    mode: "create" | "append" | "replace" | "edit";
+    body?: string;
+    edits?: JournalAgentEdit[];
     title?: string;
     bodyFormat?: "plain_text" | "markdown";
     expectedRevision: number | null;
@@ -18,9 +20,9 @@ export async function saveJournalDayForAgent(
   if (new Date(`${date}T12:00:00Z`).toISOString().slice(0, 10) !== date) {
     throw new Error("Journal date must be a real YYYY-MM-DD date.");
   }
-  if (!input.body.trim()) throw new Error("Journal body must not be empty.");
+  if (!["create", "append", "replace", "edit"].includes(input.mode)) throw new Error("Invalid Journal save mode.");
+  if (input.mode !== "edit" && (typeof input.body !== "string" || !input.body.trim())) throw new Error("Journal body must not be empty.");
   if (input.title !== undefined && input.title.length > 180) throw new Error("Journal title must be at most 180 characters.");
-  if (!["create", "append", "replace"].includes(input.mode)) throw new Error("Invalid Journal save mode.");
   if (input.expectedRevision !== null && (!Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1)) {
     throw new Error("Journal expectedRevision must be a saved positive revision or null for create.");
   }
@@ -32,8 +34,11 @@ export async function saveJournalDayForAgent(
     throw new JournalConflictError();
   }
   let bodyFormat: JournalBodyFormat = input.bodyFormat || "plain_text";
-  let body = input.body;
-  if (input.mode === "append" && entry) {
+  let body = input.body || "";
+  if (input.mode === "edit" && entry) {
+    bodyFormat = entry.bodyFormat;
+    body = applyJournalAgentEdits(entry.body, bodyFormat, input.edits);
+  } else if (input.mode === "append" && entry) {
     bodyFormat = entry.bodyFormat;
     const addition = bodyFormat === "html" ? `<p>${escapeHtml(body).replace(/\n/g, "<br>")}</p>` : body;
     body = entry.body + (entry.body ? bodyFormat === "html" ? "\n" : "\n\n" : "") + addition;
@@ -41,8 +46,4 @@ export async function saveJournalDayForAgent(
   return updateJournalDay({ DB: db }, userId, date, {
     title: input.title ?? entry?.title ?? null, body, bodyFormat,
   }, input.expectedRevision, { restoreArchived: false, writeId });
-}
-
-function escapeHtml(value: string) {
-  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }

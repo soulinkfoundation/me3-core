@@ -53,7 +53,7 @@ type NoteRow = {
 const DEFAULT_NOTES_LIMIT = 20;
 const MAX_NOTES_LIMIT = 50;
 const PREVIEW_CHARS = 240;
-const MAX_AGENT_NOTE_BODY_CHARS = 24_000;
+export const MAX_AGENT_NOTE_BODY_CHARS = 24_000;
 const NOTE_FIELDS = `a.id, a.title, a.body, a.body_format, a.revision, a.project_id, p.name AS project_name,
      a.folder_id, f.name AS folder_name, a.created_at, a.updated_at
      FROM journal_articles a

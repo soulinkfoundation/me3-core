@@ -135,6 +135,73 @@ describe("the chat-drafted first site", () => {
   });
 });
 
+describe("the draft's banner photo (made free, with Workers AI)", () => {
+  // Failure modes, written before the change: the draft has no photo even though the owner said what
+  // they do; the picture is the wrong shape or asks the model for lettering it garbles; the owner's
+  // own banner is replaced; a failed or missing image service stops the draft; the image is charged
+  // to the owner; a second draft keeps a stale ME3 banner for a different trade.
+  const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+  function withAi(f: ReturnType<typeof fixture>, run: (model: string, input: { multipart: { body: ReadableStream; contentType: string } }) => Promise<unknown>) {
+    const calls: Array<{ model: string; form: FormData }> = [];
+    (f.env as unknown as { AI: unknown }).AI = { run: async (model: string, input: { multipart: { body: ReadableStream; contentType: string } }) => {
+      calls.push({ model, form: await new Response(input.multipart.body, { headers: { "Content-Type": input.multipart.contentType } }).formData() });
+      return run(model, input);
+    } };
+    return calls;
+  }
+  const scene = "a bright modern hair salon in Galway, styling chairs and round mirrors";
+
+  it("makes a wide photo of the owner's work, sets it as the banner and shows it full width", async () => {
+    const f = fixture();
+    const calls = withAi(f, async () => ({ image: PNG }));
+    await draftStarterSite(f.env, "owner", { ...answer, bannerScene: scene });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].model).toBe("@cf/black-forest-labs/flux-2-klein-4b");
+    expect([calls[0].form.get("width"), calls[0].form.get("height")]).toEqual(["1536", "768"]);
+    const prompt = String(calls[0].form.get("prompt"));
+    expect(prompt).toContain(scene);
+    expect(prompt.toLowerCase()).toContain("no text");
+    const profile = JSON.parse((await getSiteFileText(f.env, "site-1", "src/me.json"))!);
+    expect(profile.banner).toBe("files/draft-banner.png");
+    expect(profile.extensions["me3.app/site"].layout).toBe("cover");
+    expect(f.raw.prepare("SELECT content_type FROM site_files WHERE site_id='site-1' AND path='public/files/draft-banner.png'").get()).toEqual({ content_type: "image/png" });
+    expect(f.raw.prepare("SELECT COUNT(*) AS n FROM ai_usage_events").get()).toEqual({ n: 0 });
+    // A second draft makes a fresh one for what the owner now says they do.
+    await draftStarterSite(f.env, "owner", { ...answer, bannerScene: "a small bakery counter in Cork" });
+    expect(calls).toHaveLength(2);
+    expect(String(calls[1].form.get("prompt"))).toContain("bakery");
+  });
+
+  it("keeps a banner the owner chose and never asks for a new one", async () => {
+    const f = fixture();
+    const seed = JSON.stringify({ version: "0.1", name: "Sam Rivera", handle: "samrivera", avatar: "files/avatar.png", banner: "files/my-shop.jpg", visibility: "public" });
+    f.raw.prepare("UPDATE site_files SET content = ? WHERE site_id='site-1' AND path='src/me.json'").run(Buffer.from(seed));
+    const calls = withAi(f, async () => ({ image: PNG }));
+    await draftStarterSite(f.env, "owner", { ...answer, bannerScene: scene });
+    expect(calls).toHaveLength(0);
+    expect(JSON.parse((await getSiteFileText(f.env, "site-1", "src/me.json"))!).banner).toBe("files/my-shop.jpg");
+  });
+
+  it("still drafts, without a banner, when the image fails, is not an image, or there is no image service or scene", async () => {
+    for (const run of [async () => { throw new Error("capacity"); }, async () => ({ image: btoa("not an image") })]) {
+      const f = fixture();
+      withAi(f, run);
+      const draft = await draftStarterSite(f.env, "owner", { ...answer, bannerScene: scene });
+      expect(draft.username).toBe("samrivera");
+      const profile = JSON.parse((await getSiteFileText(f.env, "site-1", "src/me.json"))!);
+      expect(profile.banner).toBeUndefined();
+      expect(profile.extensions["me3.app/site"].layout).toBeUndefined();
+    }
+    const noAi = fixture();
+    await draftStarterSite(noAi.env, "owner", { ...answer, bannerScene: scene });
+    expect(JSON.parse((await getSiteFileText(noAi.env, "site-1", "src/me.json"))!).banner).toBeUndefined();
+    const noScene = fixture();
+    const calls = withAi(noScene, async () => ({ image: PNG }));
+    await draftStarterSite(noScene.env, "owner", answer);
+    expect(calls).toHaveLength(0);
+  });
+});
+
 describe("inlineDraftImages", () => {
   // Failure modes: an unpublished site's photo shows broken in the app's draft card;
   // remote, missing or non-image files get swapped; oversized files bloat the page.

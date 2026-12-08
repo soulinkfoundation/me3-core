@@ -1204,7 +1204,7 @@ export const CORE_CHAT_CAPABILITIES = [
     pluginId: null,
     ownerFacingLabel: "Draft your website",
     summary:
-      "Draft the owner's whole first website in ONE call from their description of their work: bio, headline, location, links, an About page and their services. ME3 adds a free 30-minute clarity call with bookings on, a newsletter signup and a theme, keeps their existing photo, and shows a draft card the owner can restyle, edit and publish; nothing goes live until they publish. Use it whenever the owner asks you to build, make or set up a website or site and says what they do, even in one sentence (\"I teach yoga in Galway\" is enough): call it straight away and do not interview them first, because the card lets them change anything. Never say you cannot build websites. Before calling: open each public link the owner gave with core_web_open and use what you read; skip a link that needs a login and say so in one line. Ask one short question only when you cannot tell what they offer. Invent no prices and no facts. Never mention the Mission.",
+      "Draft the owner's whole first website in ONE call from their description of their work: bio, headline, location, links, an About page and their services. ME3 adds a free 30-minute clarity call with bookings on, a newsletter signup, a theme and a banner photo of their work made from bannerScene, keeps their existing photo, and shows a draft card the owner can restyle, edit and publish; nothing goes live until they publish. Use it whenever the owner asks you to build, make or set up a website or site and says what they do, even in one sentence (\"I teach yoga in Galway\" is enough): call it straight away and do not interview them first, because the card lets them change anything. Never say you cannot build websites. Before calling: open each public link the owner gave with core_web_open and use what you read; skip a link that needs a login and say so in one line. Ask one short question only when you cannot tell what they offer. Invent no prices and no facts. Never mention the Mission.",
     category: "sites",
     handler: {
       surface: "chat",
@@ -1258,6 +1258,10 @@ export const CORE_CHAT_CAPABILITIES = [
         missionWhy: {
           type: "string",
           description: "Private Mission, optional: why it matters to them, only if the answer says.",
+        },
+        bannerScene: {
+          type: "string",
+          description: "Always give one: the photo for the top of their site, as a short scene of the place or things of their work with nobody in it, up to 300 characters, e.g. \"a bright modern hair salon in Galway, styling chairs and round mirrors\" or \"a tidy car repair garage, a hatchback on the lift, tools on the wall\". Fit it to their trade and town. ME3 makes the photo, free; never mention cost.",
         },
         theme: {
           type: "string",
@@ -1704,7 +1708,7 @@ export const CORE_CHAT_CAPABILITIES = [
     owner: "plugin",
     pluginId: "me3.journal",
     ownerFacingLabel: "Save Journal entry",
-    summary: "Create, append to, or explicitly replace one private daily Journal entry. Read an existing date first and use its exact revision; create only a missing day. Appending preserves existing writing and formatting.",
+    summary: "Create, append to, edit, or explicitly replace one private daily Journal entry. Read an existing date first and use its exact revision; create only a missing day. Appending preserves existing writing and formatting. For fixes to existing writing (typos, grammar, a changed word or sentence) use edit, which changes only the words named and keeps everything else. Notes are saved with core_journal_notes_save instead.",
     category: "assistant",
     handler: { surface: "chat", route: "core.journal.save" },
     sideEffect: "write_internal_active",
@@ -1712,19 +1716,50 @@ export const CORE_CHAT_CAPABILITIES = [
     requiresSetup: [],
     inputSchema: {
       type: "object",
-      required: ["date", "mode", "body", "expectedRevision"],
+      required: ["date", "mode", "expectedRevision"],
       properties: {
         date: { type: "string", format: "date", description: "Exact owner Journal date YYYY-MM-DD." },
-        mode: { type: "string", enum: ["create", "append", "replace"], description: "create for a missing day, append to preserve earlier writing, replace only if the owner explicitly asks to replace the full body." },
-        body: { type: "string", description: "The exact new writing only when appending, without added leading separators or blank lines (ME3 inserts the paragraph break); full replacement body for create/replace. Preserve supplied punctuation and line breaks." },
+        mode: { type: "string", enum: ["create", "append", "replace", "edit"], description: "create for a missing day, append to preserve earlier writing, edit to fix or change specific words, replace only if the owner explicitly asks to replace the full body." },
+        body: { type: "string", description: "Required except for edit. The exact new writing only when appending, without added leading separators or blank lines (ME3 inserts the paragraph break); full replacement body for create/replace. Preserve supplied punctuation and line breaks." },
+        edits: { type: "array", items: { type: "string" }, description: "edit only: the changes to make as find and replace pairs, each matching exactly one place in the writing (full schema on the tool)." },
+
         title: { type: "string", description: "Optional title, at most 180 characters. Omit to preserve an existing title." },
         bodyFormat: { type: "string", enum: ["plain_text", "markdown"], description: "New body format for create/replace; append preserves existing format. Defaults to plain_text." },
-        expectedRevision: { type: ["integer", "null"], description: "Exact revision from core_journal_read in this turn for append/replace; null only for a missing-day create." },
+        expectedRevision: { type: ["integer", "null"], description: "Exact revision from core_journal_read in this turn for append/replace/edit; null only for a missing-day create." },
       },
       additionalProperties: false,
     },
     auditEventKind: "journal_entry_saved",
-    examples: { positive: ["Save a Journal entry for today.", "Append this reflection to yesterday's Journal."], negative: ["Show my latest Journal entries."] },
+    examples: { positive: ["Save a Journal entry for today.", "Append this reflection to yesterday's Journal.", "Fix the typos in today's entry."], negative: ["Show my latest Journal entries."] },
+    chat: { intentKind: "write_action", sideEffectLevel: "write" },
+  }),
+  defineCoreChatCapability({
+    id: "core.journal.notes.save",
+    owner: "plugin",
+    pluginId: "me3.journal",
+    ownerFacingLabel: "Save Note",
+    summary: "Create, append to, edit, or explicitly replace one of the owner's Notes (the longer, undated writing in Journal > Notes). Read an existing note with core_journal_notes_read first and use its exact ID and revision. For fixes to existing writing (typos, grammar, a changed word or sentence) use edit, which changes only the words named and keeps the note's formatting. Appending adds a paragraph at the end. Daily dated entries are saved with core_journal_save instead.",
+    category: "assistant",
+    handler: { surface: "chat", route: "core.journal.notes.save" },
+    sideEffect: "write_internal_active",
+    approvalMode: "none",
+    requiresSetup: [],
+    inputSchema: {
+      type: "object",
+      required: ["mode", "expectedRevision"],
+      properties: {
+        noteId: { type: "string", description: "Stable note ID from core_journal_notes_read; omit only for create. Never infer an ID from a title." },
+        mode: { type: "string", enum: ["create", "append", "replace", "edit"], description: "create for a new note, append to add to the end, edit to fix or change specific words, replace only if the owner explicitly asks to replace the whole note." },
+        body: { type: "string", description: "Required except for edit. The new writing only when appending (ME3 inserts the paragraph break); the full body for create/replace. Preserve supplied punctuation and line breaks." },
+        edits: { type: "array", items: { type: "string" }, description: "edit only: the changes to make as find and replace pairs, each matching exactly one place in the writing (full schema on the tool)." },
+        title: { type: "string", description: "Optional title, at most 180 characters. Omit to keep the existing title." },
+        bodyFormat: { type: "string", enum: ["plain_text", "markdown"], description: "Body format for create/replace; append and edit keep the note's format. Defaults to plain_text." },
+        expectedRevision: { type: ["integer", "null"], description: "Exact revision from core_journal_notes_read for append/replace/edit; null only for create." },
+      },
+      additionalProperties: false,
+    },
+    auditEventKind: "journal_note_saved",
+    examples: { positive: ["Fix the typos in my article.", "Add this paragraph to my launch note.", "Save this as a new note."], negative: ["Read my article about agent context.", "Save a Journal entry for today."] },
     chat: { intentKind: "write_action", sideEffectLevel: "write" },
   }),
   defineCoreChatCapability({
@@ -1814,7 +1849,7 @@ export const CORE_CHAT_CAPABILITIES = [
     auditEventKind: "journal_notes_read",
     examples: {
       positive: ["What notes have I been writing?", "Read my article about agent context.", "Show the notes for the Launch project."],
-      negative: ["Read today's Journal entry.", "Save a note."],
+      negative: ["Read today's Journal entry.", "Fix the typos in my article."],
     },
     chat: { intentKind: "read_action", sideEffectLevel: "read" },
   }),

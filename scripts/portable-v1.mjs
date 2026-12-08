@@ -466,6 +466,8 @@ const KNOWN_INSTALL_SECRETS = new Map([
   ["ME3_MANAGED_CAMPAIGN_CALLBACK_SECRET", "exclude"],
   // Host-owned managed billing policy; a new host sets its own.
   ["ME3_MANAGED_AI_BILLING_POLICY", "exclude"],
+  // Cached copy of the ME3 Cloud mailbox address list; a managed host refreshes it, sending falls back without it.
+  ["ME3_MANAGED_EMAIL_ADDRESSES", "exclude"],
   // Owner credential for the coding agent; reconnect after restore.
   ["coding_agent_github_token", "exclude"],
   // Restore rotates JWT_SECRET and re-pairs devices, so the owner credential counter starts fresh.
@@ -510,6 +512,23 @@ export class PortableError extends Error {
     this.code = code;
     this.details = details;
   }
+}
+
+// What the CLI prints for a failure. Classification failures carry only table and
+// secret names, which are safe to log and say what to classify; other details may
+// hold data and stay out.
+export function portableErrorReport(error) {
+  if (!(error instanceof PortableError)) return { ok: false, code: "UNEXPECTED_ERROR" };
+  const report = { ok: false, code: error.code };
+  if (["SCHEMA_UNCLASSIFIED", "SECRET_UNCLASSIFIED"].includes(error.code)) {
+    for (const key of ["unknown", "missing"]) {
+      const names = error.details?.[key];
+      if (Array.isArray(names) && names.length && names.every((name) => typeof name === "string")) {
+        report[key] = names;
+      }
+    }
+  }
+  return report;
 }
 
 export function resolveCoreInfo(repoRoot = REPO_ROOT) {

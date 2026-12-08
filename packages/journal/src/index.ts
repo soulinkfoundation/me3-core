@@ -24,6 +24,8 @@ export {
   requireJournalDateKey, serializeJournalEntry, type JournalEntryRow,
 } from "./day";
 export { saveJournalDayForAgent } from "./agent-write";
+export { saveJournalNoteForAgent, type JournalAgentNoteSaveInput } from "./agent-write-notes";
+export { applyJournalAgentEdits, type JournalAgentEdit } from "./agent-edits";
 
 export {
   readJournalEntriesForAgent,

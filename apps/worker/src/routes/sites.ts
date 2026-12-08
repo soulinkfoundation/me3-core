@@ -1,4 +1,5 @@
 import { getSiteImageMetadata, saveUploadedImageMetadata } from "../site-images";
+import { BANNER_PHOTOS_PER_DAY, bannerPhotoPrompt, makeBannerPhoto, takeBannerPhoto } from "../site-banner-photo";
 import { BookingReminderInputError, getSiteBookingReminders, updateSiteBookingReminders } from "../booking-reminders";
 import {
   LANDING_PAGES_PLUGIN_ID,
@@ -183,6 +184,22 @@ function ownerPermissionFor(
 }
 
 export function registerSiteRoutes(app: AppHono, deps: OwnerRouteDeps) {
+  // The wizard's Generate banner: a photo of what the owner does, free and a few a day (site-banner-photo.ts).
+  app.post("/api/sites/banner-photo", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+    const body = await c.req.json<{ trade?: string; bio?: string; location?: string }>().catch(() => ({}));
+    const prompt = bannerPhotoPrompt(body);
+    if (!prompt) return c.json({ error: "Say what you do first, so ME3 knows what to picture." }, 400);
+    if (!c.env.AI) return c.json({ error: "Making photos isn't available on this ME3." }, 503);
+    if (!(await takeBannerPhoto(c.env, ownerId))) {
+      return c.json({ error: `You've made ${BANNER_PHOTOS_PER_DAY} banners today. Try again tomorrow, or pick a random one.` }, 429);
+    }
+    const photo = await makeBannerPhoto(c.env, prompt);
+    if (!photo) return c.json({ error: "Couldn't make a banner right now. Please try again." }, 502);
+    return new Response(photo.bytes.slice().buffer, { headers: { "Content-Type": `image/${photo.type}`, "Cache-Control": "no-store" } });
+  });
+
   app.get("/api/sites/:id/booking-reminders", async (c) => {
     const ownerId = await deps.requireOwner(c);
     if (!ownerId) return deps.unauthorized(c);
