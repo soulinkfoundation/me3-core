@@ -15,6 +15,7 @@ import StripeTestKeyDisclosure from "../components/payments/StripeTestKeyDisclos
 import AppPageBar from "../components/AppPageBar.vue";
 import PluginList from "../components/PluginList.vue";
 import SoulinkConnectPanel from "../components/SoulinkConnectPanel.vue";
+import ContactDiscoverySetting from "../components/messaging/ContactDiscoverySetting.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 import UiIcon from "../components/UiIcon.vue";
 import { useAppToast } from "../composables/useAppToast";
@@ -451,14 +452,25 @@ const commerceCurrencyOptions = COMMERCE_CURRENCY_OPTIONS;
 const soulinkPanelRef = ref<InstanceType<typeof SoulinkConnectPanel> | null>(
   null,
 );
-// Plugins and Coding agents are hidden while ME3 settles on a simpler settings page; News stays on by default.
-const SHOW_PLUGINS_AND_CODING_AGENTS = false;
+// Plugins are hidden while ME3 settles on a simpler settings page; News stays on by default.
+const SHOW_PLUGINS = false;
+// Coding agents is developer tooling: it shows once GitHub is connected, or when Settings is
+// opened with ?section=coding to connect it the first time.
+const showCodingAgents = ref(route.query.section === "coding");
+async function loadCodingAgentsVisibility() {
+  if (showCodingAgents.value) return;
+  try {
+    showCodingAgents.value = (await api.get<{ connected: boolean }>("/coding-agent")).connected;
+  } catch {
+    // Not offered on this installation.
+  }
+}
 
 const openSection = ref({
   ai: false,
   appConnections: false,
   account: false,
-  codingAgents: false,
+  codingAgents: route.query.section === "coding",
   domain: false,
   mailbox: false,
   payments: false,
@@ -2318,6 +2330,7 @@ onMounted(async () => {
   void loadAiSettings();
   void loadEmailProviderSettings();
   void loadPlugins();
+  void loadCodingAgentsVisibility();
   void loadAppConnections();
   void completeCoreGithubInstallFromRoute().then((completed) => {
     if (!completed) void loadCoreGithubUpdater();
@@ -2463,7 +2476,7 @@ onBeforeUnmount(() => {
         </section>
 
         <section
-          v-if="SHOW_PLUGINS_AND_CODING_AGENTS && (pluginsLoading || pluginsError || visibleAccountPlugins.length)"
+          v-if="SHOW_PLUGINS && (pluginsLoading || pluginsError || visibleAccountPlugins.length)"
           class="card accordion-card plugins-section"
         >
           <button
@@ -3271,6 +3284,8 @@ onBeforeUnmount(() => {
                     <SoulinkConnectPanel ref="soulinkPanelRef" variant="inline" />
                   </div>
                 </div>
+
+                <ContactDiscoverySetting />
               </div>
 
               <template v-if="!appConnectionsLoading">
@@ -3672,7 +3687,7 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section v-if="SHOW_PLUGINS_AND_CODING_AGENTS" id="account-coding" class="card accordion-card coding-section">
+        <section v-if="showCodingAgents" id="account-coding" class="card accordion-card coding-section">
           <button
             id="account-trigger-coding"
             class="accordion-trigger"
