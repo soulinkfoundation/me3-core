@@ -62,8 +62,9 @@ watch(() => [props.threadId, props.refreshKey], load, { immediate: true });
 </template>
 
 <style scoped>
-.chat-approvals { display: flex; flex-direction: column; gap: 10px; width: min(560px, 100%); }
-.chat-approvals__row { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 20px; background: var(--ui-surface); box-shadow: var(--ui-shadow-sm); }
+/* The chat page aligns assistant messages to the start, so rows stretch themselves to the message column. */
+.chat-approvals { display: flex; flex-direction: column; gap: 10px; width: 100%; }
+.chat-approvals__row { display: flex; align-self: stretch; align-items: center; box-sizing: border-box; min-width: 0; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 20px; background: var(--ui-surface); box-shadow: var(--ui-shadow-sm); }
 .chat-approvals__what { display: flex; flex: 1; flex-direction: column; min-width: 0; font-size: 15px; }
 .chat-approvals__what strong { font-weight: 600; overflow-wrap: anywhere; }
 .chat-approvals__what small { overflow: hidden; color: var(--ui-text-muted); font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
