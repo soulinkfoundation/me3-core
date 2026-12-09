@@ -15,6 +15,7 @@ import StripeTestKeyDisclosure from "../components/payments/StripeTestKeyDisclos
 import AppPageBar from "../components/AppPageBar.vue";
 import PluginList from "../components/PluginList.vue";
 import SoulinkConnectPanel from "../components/SoulinkConnectPanel.vue";
+import ContactDiscoverySetting from "../components/messaging/ContactDiscoverySetting.vue";
 import StatusBadge from "../components/StatusBadge.vue";
 import UiIcon from "../components/UiIcon.vue";
 import { useAppToast } from "../composables/useAppToast";
@@ -3283,6 +3284,8 @@ onBeforeUnmount(() => {
                     <SoulinkConnectPanel ref="soulinkPanelRef" variant="inline" />
                   </div>
                 </div>
+
+                <ContactDiscoverySetting />
               </div>
 
               <template v-if="!appConnectionsLoading">

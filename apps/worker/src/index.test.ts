@@ -13797,6 +13797,8 @@ describe("ME3 Worker auth", () => {
           ["GET", "/api/people?q=erum"],
           ["POST", "/api/stream/chats", { memberIds: ["node-a"] }],
           ["POST", "/api/contacts/matches", { hashes: ["abc"] }],
+          ["GET", "/api/me/contact-discovery"],
+          ["PUT", "/api/me/contact-discovery", { enabled: false }],
         ];
         for (const [method, path, body] of cases) {
           const response = await through(env, cookie, method, path, body);

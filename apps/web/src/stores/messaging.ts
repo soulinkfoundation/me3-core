@@ -14,8 +14,8 @@ import {
 /**
  * ME3 messaging on the web: a client of Soulink's one-to-one chat, as on the phones. Core trades the owner's Soulink
  * connection for a short-lived Soulink session and Stream token (`POST /api/messaging/session`); after that this
- * browser talks to Stream directly. Soulink's own chat calls (requests, block, report, people, start a chat) go
- * through Core's `/api/messaging/soulink/*` pass-through, because Soulink's API only answers its own site. No message
+ * browser talks to Stream directly. Soulink's own chat calls (requests, block, report, people, start a chat, the
+ * "let contacts find me" setting) go through Core's `/api/messaging/soulink/*` pass-through, because Soulink's API only answers its own site. No message
  * text is ever stored by Core.
  */
 
@@ -28,6 +28,13 @@ type MessagingSession = {
 };
 
 export type SoulinkNode = { id: string; displayName: string; handle: string; avatarUrl: string | null; linked?: boolean | null };
+
+/** "People who already have my email can find me on ME3": separate from the public profile, on by default. */
+export type ContactDiscovery = { enabled: boolean; noticeSeen: boolean };
+
+/** Where the switch lives in Settings: App Connections, under Soulink. */
+export const CONTACT_DISCOVERY_ANCHOR = "contact-discovery";
+export const CONTACT_DISCOVERY_SETTING_ROUTE = { path: "/account", query: { section: "soulink" }, hash: `#${CONTACT_DISCOVERY_ANCHOR}` };
 
 export type ReportReason = "spam" | "harassment" | "hate_speech" | "sexual_content" | "violence" | "other";
 
@@ -106,6 +113,8 @@ export const useMessagingStore = defineStore("messaging", () => {
   const hiddenPeople = ref<Set<string>>(new Set());
   /** Bumped whenever a channel changes, so an open conversation re-reads its messages. */
   const revision = ref(0);
+  /** Null until Soulink answers, and when it can't (an older Soulink, or not connected): the setting is then hidden. */
+  const contactDiscovery = ref<ContactDiscovery | null>(null);
   let session: MessagingSession | null = null;
   let channels: Channel[] = [];
   let unsubscribe: (() => void) | null = null;
@@ -114,6 +123,8 @@ export const useMessagingStore = defineStore("messaging", () => {
 
   const ready = computed(() => status.value === "ready");
   const waiting = computed(() => waitingCount(cards.value));
+  /** The one-time notice for owners who joined before contacts could find them. */
+  const contactDiscoveryNotice = computed(() => contactDiscovery.value !== null && !contactDiscovery.value.noticeSeen);
 
   async function fetchSession(): Promise<MessagingSession> {
     const next = await api.post<MessagingSession>("/messaging/session", { client: "web" });
@@ -127,11 +138,12 @@ export const useMessagingStore = defineStore("messaging", () => {
     return session!.soulinkSessionToken;
   }
 
-  async function soulink<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+  async function soulink<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
     const headers = { "X-Soulink-Session": await soulinkSession() };
     const endpoint = `/messaging/soulink${path}`;
     if (method === "GET") return api.get<T>(endpoint, { headers });
     if (method === "DELETE") return api.delete<T>(endpoint, { headers });
+    if (method === "PUT") return api.put<T>(endpoint, body, { headers });
     return api.post<T>(endpoint, body, { headers });
   }
 
@@ -212,6 +224,7 @@ export const useMessagingStore = defineStore("messaging", () => {
     cards.value = [];
     me.value = null;
     session = null;
+    contactDiscovery.value = null;
     status.value = "idle";
     if (chat) await chat.disconnectUser().catch(() => undefined);
   }
@@ -317,14 +330,20 @@ export const useMessagingStore = defineStore("messaging", () => {
     });
   }
 
-  /** People you're linked with, or (with a search) anyone public whose name or handle matches. */
+  /**
+   * People you're linked with, or (with a search) anyone whose name or handle matches and who has a public profile, is
+   * linked with you, or was already matched from your contacts.
+   */
   async function people(search = ""): Promise<SoulinkNode[]> {
     const query = search.trim();
     const result = await soulink<{ nodes: SoulinkNode[] }>("GET", query ? `/api/people?q=${encodeURIComponent(query)}` : "/api/people");
     return result.nodes.filter((node) => node.id !== me.value && !hiddenPeople.value.has(node.id));
   }
 
-  /** ME3 contacts already on Soulink, matched by hashed email. Raw emails never leave this browser. */
+  /**
+   * ME3 contacts already on Soulink, matched by hashed email. Raw emails never leave this browser. A match needs the
+   * other person's "let contacts find me" setting to be on; their public profile setting doesn't matter.
+   */
   async function contactMatches(emails: string[]): Promise<SoulinkNode[]> {
     const hashes = (await Promise.all(emails.map(emailHash))).filter((hash): hash is string => Boolean(hash));
     if (!hashes.length) return [];
@@ -334,6 +353,36 @@ export const useMessagingStore = defineStore("messaging", () => {
       found.push(...result.matches.map((match) => match.node));
     }
     return found.filter((node) => node.id !== me.value);
+  }
+
+  /** Fails quietly: an older Soulink has no such setting, so the switch and notice simply don't show. */
+  async function loadContactDiscovery() {
+    try {
+      contactDiscovery.value = contactDiscoveryFrom(await soulink<ContactDiscovery>("GET", "/api/me/contact-discovery"));
+    } catch {
+      contactDiscovery.value = null;
+    }
+  }
+
+  /** Shows the new value at once and puts the old one back if Soulink doesn't take it. Any save marks the notice seen. */
+  async function setContactDiscovery(enabled: boolean) {
+    const before = contactDiscovery.value;
+    if (!before) throw new Error("That setting isn't available right now.");
+    contactDiscovery.value = { enabled, noticeSeen: true };
+    try {
+      contactDiscovery.value = contactDiscoveryFrom(await soulink<ContactDiscovery>("PUT", "/api/me/contact-discovery", { enabled })) ?? { enabled, noticeSeen: true };
+    } catch (error) {
+      contactDiscovery.value = before;
+      throw error;
+    }
+  }
+
+  /** Hides the notice at once. If the save fails it stays hidden here and shows again next time. */
+  async function dismissContactDiscoveryNotice() {
+    const before = contactDiscovery.value;
+    if (!before || before.noticeSeen) return;
+    contactDiscovery.value = { ...before, noticeSeen: true };
+    await soulink("PUT", "/api/me/contact-discovery", { noticeSeen: true }).catch(() => undefined);
   }
 
   function hide(nodeId: string) {
@@ -347,8 +396,15 @@ export const useMessagingStore = defineStore("messaging", () => {
     status, ready, cards, me, client, sentDrafts, revision, waiting,
     start, stop, channel, watched, send, markRead, startConversation, markDraftSent,
     accept, decline, block, unblock, isBlocked, report, people, contactMatches,
+    contactDiscovery, contactDiscoveryNotice, loadContactDiscovery, setContactDiscovery, dismissContactDiscoveryNotice,
   };
 });
+
+function contactDiscoveryFrom(value: unknown): ContactDiscovery | null {
+  const data = value as Partial<ContactDiscovery> | null;
+  if (!data || typeof data.enabled !== "boolean") return null;
+  return { enabled: data.enabled, noticeSeen: data.noticeSeen === true };
+}
 
 /** Soulink's contact starter hash: SHA-256 of the trimmed, lowercased email, base64url, 43 characters. */
 export async function emailHash(email: string): Promise<string | null> {

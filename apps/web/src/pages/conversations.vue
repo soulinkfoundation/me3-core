@@ -9,12 +9,13 @@ import UiIcon from "../components/UiIcon.vue";
 import ConversationView from "../components/messaging/ConversationView.vue";
 import MessagingAvatar from "../components/messaging/MessagingAvatar.vue";
 import { useContactsStore } from "../stores/contacts";
-import { useMessagingStore, type SoulinkNode } from "../stores/messaging";
+import { CONTACT_DISCOVERY_SETTING_ROUTE, useMessagingStore, type SoulinkNode } from "../stores/messaging";
 import { messagingTimeLabel, type PersonMessageCard } from "../utils/messagingCards";
 
 /**
  * Messages: every one-to-one conversation with people, newest first, beside the open one. New message offers your
- * ME3 contacts who are on Soulink, then the people you're linked with, then anyone you search for.
+ * ME3 contacts who are on Soulink (those who let contacts find them, public profile or not), then the people you're
+ * linked with, then anyone you search for.
  */
 definePage({
   meta: {
@@ -37,6 +38,18 @@ const conversations = computed(() => {
 });
 
 if (messaging.status === "idle") void messaging.start();
+
+// The one-time "contacts can now find you" notice needs the setting; an older Soulink has none and nothing shows.
+watch(
+  () => messaging.ready,
+  (ready) => { if (ready && !messaging.contactDiscovery) void messaging.loadContactDiscovery(); },
+  { immediate: true },
+);
+
+function changeContactDiscovery() {
+  void messaging.dismissContactDiscoveryNotice();
+  void router.push(CONTACT_DISCOVERY_SETTING_ROUTE);
+}
 
 function openConversation(cid: string | null) {
   void router.replace({ path: "/conversations", query: cid ? { c: cid } : {} });
@@ -129,7 +142,14 @@ const peopleSections = computed(() =>
       </template>
     </AppPageBar>
 
-    <aside class="messages-page__list" aria-label="Conversations">
+    <aside class="messages-page__list" :class="{ 'messages-page__list--notice': messaging.ready && messaging.contactDiscoveryNotice }" aria-label="Conversations">
+      <div v-if="messaging.ready && messaging.contactDiscoveryNotice" class="messages-page__notice" role="status" data-testid="contact-discovery-notice">
+        <p>People who already have your email can now find you on ME3 and message you.</p>
+        <div class="messages-page__notice-actions">
+          <Button color="primary" size="compact" @click="messaging.dismissContactDiscoveryNotice()">OK</Button>
+          <Button color="ghost" size="compact" @click="changeContactDiscovery">Change</Button>
+        </div>
+      </div>
       <label class="messages-page__search">
         <UiIcon name="Search" :size="16" />
         <input v-model="search" type="search" placeholder="Search" aria-label="Search conversations" />
@@ -226,6 +246,32 @@ const peopleSections = computed(() =>
   overflow-y: auto;
   border-right: 1px solid var(--ui-border);
   padding: 12px;
+}
+
+.messages-page__list--notice {
+  grid-template-rows: auto auto 1fr;
+}
+
+.messages-page__notice {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-sm);
+  padding: 10px 12px;
+  background: var(--ui-surface-muted);
+  color: var(--ui-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.messages-page__notice p {
+  margin: 0;
+}
+
+.messages-page__notice-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .messages-page__search {

@@ -170,6 +170,9 @@ const SOULINK_CHAT_CALLS: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "GET", path: /^\/api\/people$/ },
   { method: "POST", path: /^\/api\/stream\/chats$/ },
   { method: "POST", path: /^\/api\/contacts\/matches$/ },
+  // Whether people who hold the owner's email can find them on ME3.
+  { method: "GET", path: /^\/api\/me\/contact-discovery$/ },
+  { method: "PUT", path: /^\/api\/me\/contact-discovery$/ },
 ];
 
 export function isSoulinkChatCall(method: string, path: string): boolean {
