@@ -63,7 +63,6 @@ const showAllWork = ref(false);
 const showSources = ref(false);
 // Chats put away by Start fresh. They open read-only here: the main chat is never swapped back.
 const showArchived = ref(false);
-const archivedRow = ref<HTMLElement | null>(null);
 const archived = ref<ArchivedThread[] | null>(null);
 const archivedError = ref("");
 const openArchivedId = ref("");
@@ -240,6 +239,8 @@ function when(value: string) {
 
 // Chat links here with ?archived=1 (the list) or ?archived=<thread id> (that chat, opened).
 const route = useRoute();
+// From Chat's menu: archived chats on their own, without the rest of this page.
+const archivedOnly = computed(() => typeof route.query.archived === "string" && route.query.archived !== "");
 async function showArchivedFromRoute() {
   const target = typeof route.query.archived === "string" ? route.query.archived : "";
   if (!target) return false;
@@ -249,19 +250,17 @@ async function showArchivedFromRoute() {
 }
 
 onMounted(async () => {
-  const [, linked] = await Promise.all([load(), showArchivedFromRoute()]);
-  if (!linked) return;
-  await nextTick();
-  archivedRow.value?.scrollIntoView({ block: "start", behavior: "smooth" });
+  await Promise.all([load(), showArchivedFromRoute()]);
 });
 </script>
 
 <template>
   <main class="agent-page">
-    <AppPageBar title="Your assistant" />
+    <AppPageBar :title="archivedOnly ? 'Archived chats' : 'Your assistant'" />
     <div class="agent-col" :aria-busy="loading">
       <p v-if="error" class="agent-error" role="alert">{{ error }} <button type="button" @click="load">Try again</button></p>
 
+      <template v-if="!archivedOnly">
       <header class="agent-hero">
         <AgentDog :size="92" />
         <form v-if="renaming" class="agent-hero__name" @submit.prevent="saveName">
@@ -351,9 +350,12 @@ onMounted(async () => {
         </div>
       </section>
 
+      </template>
+
       <section class="agent-section" aria-labelledby="agent-work-title">
-        <h2 id="agent-work-title">Recent work</h2>
+        <h2 v-if="!archivedOnly" id="agent-work-title">Recent work</h2>
         <div class="agent-card">
+          <template v-if="!archivedOnly">
           <template v-for="item in visibleWork" :key="item.id">
             <button v-if="item.approval?.pluginId === 'me3.core'" type="button" class="agent-work" @click="reviewing = item.approval; approvalError = ''">
               <span class="agent-work__mark is-waiting"><UiIcon name="Clock" :size="15" /></span>
@@ -371,11 +373,12 @@ onMounted(async () => {
             <span class="agent-row__text">{{ showAllWork ? 'Show less' : 'All activity' }}</span>
             <UiIcon :name="showAllWork ? 'ChevronUp' : 'ChevronDown'" :size="18" class="agent-row__chev" />
           </button>
-          <button ref="archivedRow" type="button" class="agent-row" :aria-expanded="showArchived" @click="toggleArchived">
+          <button type="button" class="agent-row" :aria-expanded="showArchived" @click="toggleArchived">
             <UiIcon name="Archive" :size="20" class="agent-row__icon" />
             <span class="agent-row__text">Archived chats</span>
             <UiIcon :name="showArchived ? 'ChevronUp' : 'ChevronDown'" :size="18" class="agent-row__chev" />
           </button>
+          </template>
           <template v-if="showArchived">
             <p v-if="archivedError" class="agent-empty">{{ archivedError }}</p>
             <p v-else-if="!archived" class="agent-empty">Loading…</p>
@@ -392,10 +395,11 @@ onMounted(async () => {
             </template>
           </template>
         </div>
-        <button v-if="showAllWork && (runs.length || activity.length)" type="button" class="agent-quiet" :disabled="clearing" @click="clearActivity">{{ clearing ? 'Clearing…' : 'Clear activity' }}</button>
+        <button v-if="!archivedOnly && showAllWork && (runs.length || activity.length)" type="button" class="agent-quiet" :disabled="clearing" @click="clearActivity">{{ clearing ? 'Clearing…' : 'Clear activity' }}</button>
       </section>
 
-      <p class="agent-footer">To change how {{ displayName }} works, ask it in <RouterLink :to="{ path: '/assistant', query: { view: 'chat' } }">Chat</RouterLink>.</p>
+      <p v-if="archivedOnly" class="agent-footer">What {{ displayName }} remembers and its recent work are in <RouterLink to="/agent">Your assistant</RouterLink>.</p>
+      <p v-else class="agent-footer">To change how {{ displayName }} works, ask it in <RouterLink :to="{ path: '/assistant', query: { view: 'chat' } }">Chat</RouterLink>.</p>
     </div>
     <AssistantApprovalDialog :approval="reviewing" :busy="approvalBusy" :error="approvalError" @close="reviewing = null" @decide="decide" @resolved="load" />
   </main>
