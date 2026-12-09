@@ -263,6 +263,9 @@ describe("memory shown to the owner", () => {
     expect(ownerFacingMemory("Mia is Owner's daughter.")).toBe("Mia is your daughter.");
     expect(ownerFacingMemory("Owner is the owner of a bakery.")).toBe("You are the owner of a bakery.");
     expect(ownerFacingMemory("Owner pushes themselves too hard.")).toBe("You push yourself too hard.");
+    expect(ownerFacingMemory("Owner wants his news feed at 07:30.")).toBe("You want your news feed at 07:30.");
+    expect(ownerFacingMemory("Owner is planning a hosting plan and has a prompt saved in his journal.")).toBe("You are planning a hosting plan and have a prompt saved in your journal.");
+    expect(ownerFacingMemory("Owner's son Alfie loves his Lego.")).toBe("Your son Alfie loves his Lego.");
   });
 
   it("keeps the original wording when it can't be sure", () => {

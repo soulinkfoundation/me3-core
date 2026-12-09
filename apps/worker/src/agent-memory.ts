@@ -67,6 +67,8 @@ const SYSTEM_PROMPT = [
   "Set sensitive to true for health, finances, legal matters, relationship conflict or anything the owner may not want kept without being asked.",
   "Set expiresAt only for facts that will stop being true, such as travel or a temporary situation. Never let a lasting fact expire because it arrived with a dated event: from \"my daughter Mia starts school on Monday\" keep \"Owner's daughter is Mia; she started school in October 2026.\" with no expiresAt.",
   "doNotRepeat lists what the owner declined or asked you to forget: never add a memory about the same subject again, however it is worded, unless the owner explicitly asks you to remember it.",
+  "When the owner explicitly asks you to remember something, save it unless it is a secret.",
+  "Never write he, him, his, she or her for the owner: repeat \"Owner\" or use they, them and their.",
   "Most turns contain nothing worth keeping; return an empty list then. Call core_memory_ops exactly once with no prose.",
 ].join(" ");
 
@@ -244,7 +246,12 @@ function rewriteOwnerClause(clause: string, capital: boolean): string | null {
   }
   rest = rest.replace(/\bOwner['’]s\b/g, "your");
   if (/\b(?:Owner|The owner)\b/.test(rest)) return null;
-  return subject ? rest.replace(/\bthemsel(?:ves|f)\b/g, "yourself") : rest;
+  if (!subject) return rest;
+  // With the owner as subject, their own pronouns and a second "and has" follow them (older memories say "his").
+  return rest
+    .replace(/\b(?:themsel(?:ves|f)|himself|herself)\b/g, "yourself")
+    .replace(/\b(?:his|their)\b/g, "your")
+    .replace(/\b(and|but|or) (is|was|has|does|isn't|wasn't|hasn't|doesn't)\b/g, (_, joiner: string, verb: string) => `${joiner} ${OWNER_VERBS[verb]}`);
 }
 
 function ownerVerb(word: string): string | null {
