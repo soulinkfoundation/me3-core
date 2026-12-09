@@ -40,3 +40,12 @@
 
 - Review the staged diff, preserve unrelated work, and land only completed changes on `main`. Before pushing, run `git pull --rebase` and `bd sync`; never force-push. For a completed Core update merge in an install repository, push the verified merge without rebasing it.
 - Never run destructive cleanup commands unless the user asks.
+
+## Shipping: one yes
+
+- When work is done and its checks pass, ask the owner once: "Ship this to production?" A yes covers commit, push, deployment to production, release tags and store releases, in every repository the change touches. Do not ask separately for any of those steps.
+- A no means hold: leave the work uncommitted and unpushed.
+- If the request already said to ship it, that is the yes.
+- This repository's own release steps still apply. Stop and ask only for what the yes did not cover: someone else's unfinished work going out with it, a failing gate or unhealthy production, data that would be deleted, or a force-push.
+- Finish by saying what is live, what is still building or in review, and what only the owner can do.
+- The full rule is in `/Users/kieranbutler/Coding/docs/shipping.md`.
