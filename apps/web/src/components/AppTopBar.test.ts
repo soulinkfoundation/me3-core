@@ -34,13 +34,15 @@ describe("AppTopBar", () => {
     const wrapper = await mountAt("/assistant");
     expect(wrapper.find(".avatar").attributes("data-show-home")).toBe("false");
     expect(wrapper.find(".app-top-bar__close").exists()).toBe(false);
+    expect(wrapper.find('a[aria-label="Home"]').exists()).toBe(false);
   });
 
-  it("shows the avatar menu, with Home, on a feature page instead of X", async () => {
+  it("shows a Home arrow and the avatar menu, with Home, on a feature page instead of X", async () => {
     for (const path of ["/journal", "/email", "/people", "/settings/profile"]) {
       const wrapper = await mountAt(path);
       expect(wrapper.find(".avatar").attributes("data-show-home")).toBe("true");
       expect(wrapper.find(".app-top-bar__close").exists()).toBe(false);
+      expect(wrapper.find('a[aria-label="Home"]').attributes("href")).toBe("/assistant");
       wrapper.unmount();
     }
   });
@@ -50,6 +52,7 @@ describe("AppTopBar", () => {
       const wrapper = await mountAt(path);
       expect(wrapper.find(".app-top-bar__close").exists()).toBe(true);
       expect(wrapper.find(".avatar").exists()).toBe(false);
+      expect(wrapper.find('a[aria-label="Home"]').exists()).toBe(false);
       wrapper.unmount();
     }
   });
