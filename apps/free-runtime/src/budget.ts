@@ -137,6 +137,26 @@ export function usageCostMicroUsd(rows: { estimated_cost_usd: number; tokens_in:
   return Math.round(total);
 }
 
+/** Web searches a free user may run each day (their own days). */
+export const FREE_WEB_SEARCHES_PER_DAY = 5;
+/**
+ * What one search adds to the global daily budget. Search providers report no cost, so this is a flat
+ * estimate (a search fee plus the pages a small model reads on a quick search), deliberately not cheap.
+ * It does not come out of the user's chat allowance: searches have their own count.
+ */
+export const FREE_WEB_SEARCH_MICRO_USD = 20_000;
+export type SearchAllowance = { day: string; count: number };
+
+/** Searches left today; a record from an earlier day counts for nothing. */
+export function searchesLeft(allowance: SearchAllowance, day: string, perDay = FREE_WEB_SEARCHES_PER_DAY): number {
+  return Math.max(0, perDay - (allowance.day === day ? allowance.count : 0));
+}
+
+/** The record after one more search today. */
+export function countSearch(allowance: SearchAllowance, day: string): SearchAllowance {
+  return { day, count: (allowance.day === day ? allowance.count : 0) + 1 };
+}
+
 /** Made images a free user may have each calendar month (their own months, like their days). */
 export const FREE_MADE_IMAGES_PER_MONTH = 5;
 export type ImageAllowance = { month: string; count: number };

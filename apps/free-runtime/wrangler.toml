@@ -57,6 +57,8 @@ ANTHROPIC_BYOK_ALIAS = "me3-free"
 # providers that train on them. Workers AI's 20-50 calls/minute only matters while Haiku is also limited.
 # Follow-up suggestions and memory extraction use the same model as chat.
 ME3_AGENT_FAST_MODEL = "anthropic/claude-haiku-5.5"
+# Free web search (5 a day per user, free-user.ts) runs a quick search on the small model paid installs use.
+ME3_WEB_SEARCH_MODEL = "openai/gpt-5.4-mini"
 # "on" adds News (the morning paper) to the free plan.
 ME3_FREE_NEWS = "on"
 # "on" offers News setup's Connect YouTube (import YouTube subscriptions) through ME3 Cloud, which trusts free ME3

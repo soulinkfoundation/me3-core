@@ -72,8 +72,40 @@ export function createWebResearchToolServices(
   };
 
   return {
-    search: createWebResearchService(searchAdapter).search,
+    search: withSearchAllowance(env, createWebResearchService(searchAdapter).search),
     open: createWebContentFetcher(contentAdapter).open,
+  };
+}
+
+/**
+ * A plan with a search allowance (ME3_WEB_SEARCH_ALLOWANCE) is asked before any provider call, and only a
+ * search that answered is counted. ME3_WEB_SEARCH_DEPTH fixes the depth whatever the caller asked for.
+ */
+function withSearchAllowance(
+  env: Env,
+  search: CoreWebResearchToolServices["search"],
+): CoreWebResearchToolServices["search"] {
+  const allowance = env.ME3_WEB_SEARCH_ALLOWANCE;
+  const configured = env.ME3_WEB_SEARCH_DEPTH?.trim().toLowerCase();
+  const depth = SEARCH_CAPABILITIES.depths.find((value) => value === configured);
+  if (!allowance && !depth) return search;
+  return async (request, context) => {
+    const refusal = allowance ? await allowance.check() : null;
+    if (refusal) {
+      return {
+        status: "error",
+        error: { code: "quota_exceeded", message: refusal, retryable: false, retryAfterMs: null },
+        usage: { requests: 0, searchQueries: 0, pagesOpened: 0, inputTokens: null, outputTokens: null, bytesReceived: null, cost: null },
+        trace: null,
+      };
+    }
+    const result = await search(depth ? { ...request, depth } : request, context);
+    if (allowance && result.status === "success") {
+      await Promise.resolve(allowance.used()).catch((error) =>
+        console.error("Web search allowance count failed", error),
+      );
+    }
+    return result;
   };
 }
 
@@ -162,7 +194,12 @@ function openAiSearchBody(
     model,
     input: searchPrompt(request),
     max_output_tokens: MAX_SEARCH_OUTPUT_TOKENS,
-    tools: [{ type: "web_search_preview" }],
+    // A quick search reads less of each page, which is most of what a search costs.
+    tools: [
+      request.depth === "quick"
+        ? { type: "web_search_preview", search_context_size: "low" }
+        : { type: "web_search_preview" },
+    ],
   };
 }
 

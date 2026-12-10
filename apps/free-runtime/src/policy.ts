@@ -36,6 +36,8 @@ const FREE_TOOL_PREFIXES = [
   "core_owner_", "core_quotes_", "core_reminders_", "core_targets_", "core_tools_",
   // Made images, within the monthly allowance (FREE_MADE_IMAGES_PER_MONTH). Editing a photo stays paid.
   "core_images_generate",
+  // Web search, within the daily allowance (FREE_WEB_SEARCHES_PER_DAY). Opening pages stays paid.
+  "core_web_search",
 ];
 
 const under = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
@@ -111,8 +113,8 @@ export function freePluginList<T extends { plugins?: { id: string }[] }>(body: T
 
 /** Added to the agent's system prompt on the free runtime. */
 export const FREE_PLAN_NOTE =
-  "This owner is on the free ME3 plan. It includes this chat, reading photos sent in chat, up to 5 made images a month, tasks, goals and mission, the journal, the calendar, reminders, Home cards for habits, counters, goals, tasks and reminders, their contacts (People), and messaging contacts linked on Soulink. " +
-  "It does not include ME3's own email, a website or pages, bookings, a shop, Accounts, cards of bookings, money, invoices or enquiries, files, social posting, web research or editing photos, and you have no tools for those. " +
+  "This owner is on the free ME3 plan. It includes this chat, reading photos sent in chat, up to 5 made images a month, up to 5 web searches a day, tasks, goals and mission, the journal, the calendar, reminders, Home cards for habits, counters, goals, tasks and reminders, their contacts (People), and messaging contacts linked on Soulink. " +
+  "It does not include ME3's own email, a website or pages, bookings, a shop, Accounts, cards of bookings, money, invoices or enquiries, files, social posting, opening web pages, browser jobs or editing photos, and you have no tools for those. " +
   "If the owner asks for one of them, say in one sentence that it is part of a paid ME3 plan they can upgrade to from the menu, then help with what you can do here. " +
   "Never say you did something you have no tool for.";
 

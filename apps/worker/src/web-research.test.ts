@@ -223,6 +223,38 @@ describe("Worker public web research adapter", () => {
     ).rejects.toThrow("request.url");
   });
 
+  // Failure modes: a search past the plan's allowance still reaches the paid provider, a failed search
+  // uses up one of the owner's searches, or a limited plan runs a full-depth search.
+  it("asks a plan's search allowance before the provider, counts only a search that answered, and keeps to the set depth", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    let fail = false;
+    const aiRun = vi.fn(async (_model: string, input: unknown) => {
+      bodies.push(input as Record<string, unknown>);
+      if (fail) throw new Error("provider down");
+      return { id: "r1", output: [{ type: "message", content: [{ type: "output_text", text: "Answer [1].", annotations: [{ type: "url_citation", url: "https://example.com/a", title: "A" }] }] }] };
+    });
+    let refusal: string | null = null;
+    const check = vi.fn(async () => refusal);
+    const used = vi.fn();
+    const service = createWebResearchToolServices(
+      { DB: {} as D1Database, AI: { run: aiRun } as unknown as Ai, ME3_WEB_SEARCH_ALLOWANCE: { check, used }, ME3_WEB_SEARCH_DEPTH: "quick" } as Env,
+      "owner",
+    );
+
+    expect(await service.search({ query: "weather in Galway", depth: "deep" })).toMatchObject({ status: "success" });
+    expect(bodies[0]).toMatchObject({ tools: [{ type: "web_search_preview", search_context_size: "low" }] });
+    expect(used).toHaveBeenCalledTimes(1);
+
+    fail = true;
+    expect(await service.search({ query: "weather in Galway" })).toMatchObject({ status: "error" });
+    expect(used).toHaveBeenCalledTimes(1);
+
+    refusal = "Today's 5 free web searches are used.";
+    expect(await service.search({ query: "weather in Galway" })).toMatchObject({ status: "error", error: { code: "quota_exceeded", message: refusal, retryable: false } });
+    expect(aiRun).toHaveBeenCalledTimes(2);
+    expect(used).toHaveBeenCalledTimes(1);
+  });
+
   it("returns a clear setup error when no search provider is configured", async () => {
     const service = createWebResearchToolServices(
       { DB: {} as D1Database } as Env,

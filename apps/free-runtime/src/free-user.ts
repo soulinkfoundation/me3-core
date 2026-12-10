@@ -9,7 +9,7 @@ import { dispatchDueMorningCalendarPushes } from "../../worker/src/morning-calen
 import { dispatchDueNewsPapers } from "../../worker/src/news-paper";
 import { dispatchDueNewsNotifications } from "../../worker/src/news-push";
 import type { Env, OwnerPublicPage } from "../../worker/src/types";
-import { addUserSpend, countImage, FREE_MADE_IMAGES_PER_MONTH, imagesLeft, localDay, localMonth, messagesLeft, nextLocalMidnight, reusableLedgerAnswer, usageCostMicroUsd, type ImageAllowance, type LedgerAnswer, type UserAllowance } from "./budget";
+import { addUserSpend, countImage, countSearch, FREE_MADE_IMAGES_PER_MONTH, FREE_WEB_SEARCH_MICRO_USD, FREE_WEB_SEARCHES_PER_DAY, imagesLeft, localDay, localMonth, messagesLeft, nextLocalMidnight, reusableLedgerAnswer, searchesLeft, usageCostMicroUsd, type ImageAllowance, type LedgerAnswer, type SearchAllowance, type UserAllowance } from "./budget";
 import { createObjectStore, type ObjectStore } from "./object-store";
 import { createD1Adapter } from "./d1-adapter";
 import { getMe3CloudApiOrigin, getMe3CloudOrigin } from "../../worker/src/sites";
@@ -52,6 +52,11 @@ const IMAGE_REPLIES = {
   full: "This free ME3's photo space is full, so no more images can be made. More space is part of a paid ME3 plan.",
 } as const;
 
+const SEARCH_REPLIES = {
+  used: `Today's ${FREE_WEB_SEARCHES_PER_DAY} free web searches are used. They come back at midnight, and more searches are part of a paid ME3 plan, which the owner can upgrade to from the menu.`,
+  paused: "Free ME3 can't search the web right now because today's free allowance is used or paused. It comes back at midnight.",
+} as const;
+
 type ScheduledStep = readonly [name: string, run: (env: Env) => Promise<unknown>];
 const FREE_STEPS: readonly ScheduledStep[] = [
   ["calendar push dispatch", dispatchDueCalendarPushNotifications],
@@ -73,7 +78,7 @@ const LIMIT_REPLIES = {
 
 type LimitKind = keyof typeof LIMIT_REPLIES;
 /** What the apps show about the day's free chat: messages left, what stopped it, and when it comes back. */
-export type FreeAllowance = { ok: true; messagesLeft: number; limited: LimitKind | null; resetsAt: string; imagesLeft: number };
+export type FreeAllowance = { ok: true; messagesLeft: number; limited: LimitKind | null; resetsAt: string; imagesLeft: number; searchesLeft: number };
 
 /** A limit is an ordinary reply from ME3, in the shape the apps already render, not an error. */
 function limitReply(kind: LimitKind, stream: boolean, threadId: unknown, freeAllowance: FreeAllowance): Response {
@@ -150,6 +155,9 @@ export class Me3FreeUser extends Me3Agent {
       ME3_CHAT_ATTACHMENTS: "photos",
       ME3_CHAT_ATTACHMENT_MAX_BYTES: String(FREE_PHOTO_MAX_BYTES),
       ME3_IMAGE_ALLOWANCE: { check: () => self.agent!.imageRefusal(), used: () => self.agent!.countMadeImage() },
+      // Web search has its own daily count, apart from chat messages, and is always a quick search.
+      ME3_WEB_SEARCH_ALLOWANCE: { check: () => self.agent!.searchRefusal(), used: () => self.agent!.countSearch() },
+      ME3_WEB_SEARCH_DEPTH: "quick",
       // Connect YouTube comes back to this ME3's own /u/{userId} address.
       ME3_NEWS_YOUTUBE_BASE: youtube ? () => self.agent!.meta("base_url") : undefined,
       BROWSER: undefined,
@@ -343,16 +351,20 @@ export class Me3FreeUser extends Me3Agent {
       ? (sql.exec("SELECT estimated_cost_usd, tokens_in, tokens_out, coalesce(json_extract(metadata_json,'$.rejectedBeforeGeneration'),0) AS rejected FROM ai_usage_events WHERE rowid > ? AND rowid <= ?", marker, upTo).toArray() as { estimated_cost_usd: number; tokens_in: number; tokens_out: number; rejected: number }[])
       : [];
     // Chat turns always ask the ledger, so a pause stops the next message at once.
-    const reused = fresh ? null : reusableLedgerAnswer(lastLedgerAnswer, rows.length > 0, Date.now());
+    // Searches report no usage rows: each adds a flat amount to the global budget, not to the user's chat allowance.
+    const searchSpend = Math.max(0, Number(this.meta("search_spend_pending") ?? 0) || 0);
+    const reused = fresh ? null : reusableLedgerAnswer(lastLedgerAnswer, rows.length > 0 || searchSpend > 0, Date.now());
     if (reused) return reused;
     const budget = (this.env as FreeRuntimeEnv).FREE_BUDGET;
     const response = await budget.get(budget.idFromName("global")).fetch("https://free-budget/check", {
       method: "POST",
       headers: { "content-type": "application/json" },
       // A refused call (rate limit or overload) tells the ledger free chat is busy.
-      body: JSON.stringify({ addMicroUsd: usageCostMicroUsd(rows), turn, rateLimited: rows.filter((row) => row.rejected).length }),
+      body: JSON.stringify({ addMicroUsd: usageCostMicroUsd(rows) + searchSpend, turn, rateLimited: rows.filter((row) => row.rejected).length }),
     });
     if (!response.ok) throw new Error("Free budget is unavailable");
+    // A search counted while the ledger was answering stays pending for the next report.
+    if (searchSpend > 0) this.setMeta("search_spend_pending", String(Math.max(0, (Number(this.meta("search_spend_pending") ?? 0) || 0) - searchSpend)));
     if (upTo > marker) {
       this.setMeta("usage_reported_rowid", String(upTo));
       this.saveAllowance(addUserSpend(this.allowance(), this.today(), usageCostMicroUsd(rows)));
@@ -411,12 +423,34 @@ export class Me3FreeUser extends Me3Agent {
     this.setMeta("image_allowance", JSON.stringify(countImage(this.imageAllowance(), this.month())));
   }
 
+  private searchAllowance(): SearchAllowance {
+    try {
+      const stored = JSON.parse(this.meta("search_allowance") ?? "null") as Partial<SearchAllowance> | null;
+      if (stored && typeof stored.day === "string") return { day: stored.day, count: Number(stored.count) || 0 };
+    } catch {
+      // A damaged record starts the day again.
+    }
+    return { day: "", count: 0 };
+  }
+
+  /** Null lets a web search go ahead; otherwise what ME3 tells the owner instead. Fails closed. */
+  private async searchRefusal(): Promise<string | null> {
+    if (searchesLeft(this.searchAllowance(), this.today()) === 0) return SEARCH_REPLIES.used;
+    if (!(await this.fastModelAllowed())) return SEARCH_REPLIES.paused;
+    return null;
+  }
+
+  private countSearch() {
+    this.setMeta("search_allowance", JSON.stringify(countSearch(this.searchAllowance(), this.today())));
+    this.setMeta("search_spend_pending", String((Number(this.meta("search_spend_pending") ?? 0) || 0) + FREE_WEB_SEARCH_MICRO_USD));
+  }
+
   private describeAllowance(budget: BudgetCheck | null, limited: LimitKind | null): FreeAllowance {
     const now = Date.now();
     const left = budget ? messagesLeft(this.allowance(), this.today(now), budget) : 0;
     const reason = limited ?? (!budget ? "paused" : !budget.allowed ? (budget.reason === "paused" ? "paused" : "budget") : left === 0 ? "user" : null);
     const zone = reason === "user" ? this.timeZone() : null;
-    return { ok: true, messagesLeft: reason ? 0 : left, limited: reason, resetsAt: new Date(nextLocalMidnight(now, zone)).toISOString(), imagesLeft: imagesLeft(this.imageAllowance(), this.month(now)) };
+    return { ok: true, messagesLeft: reason ? 0 : left, limited: reason, resetsAt: new Date(nextLocalMidnight(now, zone)).toISOString(), imagesLeft: imagesLeft(this.imageAllowance(), this.month(now)), searchesLeft: searchesLeft(this.searchAllowance(), this.today(now)) };
   }
 
   /** GET /api/free/allowance, for the owner only: how much free chat is left today. */

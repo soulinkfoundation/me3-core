@@ -36,6 +36,11 @@ export const LEAN_TOOL_GROUPS: Record<string, { prefixes: string[]; summary: str
     summary: "make a new image (a picture, drawing, illustration or logo) from a description. Load it when the owner asks you to make, draw or create an image or picture",
     hint: /\b(?:images?|pictures?|pics?|draw(?:ing)?|illustrat\w*|logo|poster|wallpaper|artwork)\b/i,
   },
+  web: {
+    prefixes: ["core_web_"],
+    summary: "search the public web for current information and get an answer with source links. Load it when the owner asks about news, prices, products, places, something recent, or a fact you are not sure of",
+    hint: /\b(?:web|online|internet|google|search|look(?:ing)? up|latest|news|current(?:ly)?|prices?|weather|reviews?|open(?:ing)? hours)\b/i,
+  },
   search: {
     prefixes: ["core_conversations_", "core_owner_", "core_docs_"],
     summary: "search past conversations and the owner's own content, and read ME3's help docs. Load it when the owner asks what was said or decided before, wants to find something they wrote, or asks how ME3 works",

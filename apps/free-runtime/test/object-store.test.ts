@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createObjectStore } from "../src/object-store";
-import { countImage, FREE_MADE_IMAGES_PER_MONTH, imagesLeft, localMonth } from "../src/budget";
+import { countImage, countSearch, FREE_MADE_IMAGES_PER_MONTH, FREE_WEB_SEARCHES_PER_DAY, imagesLeft, localMonth, searchesLeft } from "../src/budget";
 import { createSqliteHost } from "./sqlite-host";
 
 const MB = 1024 * 1024;
@@ -43,6 +43,21 @@ describe("free photo storage", () => {
     await store.delete(["a"]);
     expect(store.room()).toBe(3 * MB);
     expect(await store.head("a")).toBeNull();
+  });
+});
+
+// Failure modes: a sixth search in a day, or yesterday's searches blocking today.
+describe("free web searches", () => {
+  it("allows five a day and renews on the user's next day", () => {
+    let allowance = { day: "", count: 0 };
+    for (let i = 0; i < FREE_WEB_SEARCHES_PER_DAY; i++) {
+      expect(searchesLeft(allowance, "2026-12-09")).toBeGreaterThan(0);
+      allowance = countSearch(allowance, "2026-12-09");
+    }
+    expect(FREE_WEB_SEARCHES_PER_DAY).toBe(5);
+    expect(searchesLeft(allowance, "2026-12-09")).toBe(0);
+    expect(searchesLeft(allowance, "2026-12-10")).toBe(5);
+    expect(countSearch(allowance, "2026-12-10")).toEqual({ day: "2026-12-10", count: 1 });
   });
 });
 

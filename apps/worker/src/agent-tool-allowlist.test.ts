@@ -37,6 +37,7 @@ describe("lean tool groups", () => {
     expect(leanToolGroupsFor({ ME3_AGENT_LEAN_TOOLS: "on" }, "save this quote")).toEqual(["writing"]);
     expect(leanToolGroupsFor({ ME3_AGENT_LEAN_TOOLS: "on" }, "what did we talk about last week?")).toEqual(["search"]);
     expect(leanToolGroupsFor({ ME3_AGENT_LEAN_TOOLS: "on" }, "remind me to call Sam tomorrow")).toEqual([]);
+    expect(leanToolGroupsFor({ ME3_AGENT_LEAN_TOOLS: "on" }, "what's the latest news on the budget?")).toEqual(["web"]);
   });
 
   it("leaves tools that already have a group where they are", () => {

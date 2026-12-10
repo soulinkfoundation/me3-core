@@ -97,6 +97,13 @@ export interface Env {
    */
   ME3_IMAGE_ALLOWANCE?: { check(): Promise<string | null>; used(): Promise<void> | void };
   /**
+   * Hosted free runtime only: the owner's daily allowance of web searches. check() returns the reply when no
+   * search may run now (null lets it run); used() counts a search once it has answered.
+   */
+  ME3_WEB_SEARCH_ALLOWANCE?: { check(): Promise<string | null>; used(): Promise<void> | void };
+  /** Fixes every web search to one depth ("quick", "standard" or "deep"). The hosted free runtime sets "quick". */
+  ME3_WEB_SEARCH_DEPTH?: string;
+  /**
    * Hosted free runtime only: this ME3's own address (https://…/u/{userId}) while Connect YouTube is offered.
    * Set, News setup's Connect YouTube goes through ME3 Cloud and comes back to that address.
    */
