@@ -7,6 +7,7 @@ import {
   createPostVersionPublication,
   createSocialPost,
   deletePostVersion,
+  dismissPostVersionFailure,
   ensureLocalSocialDemo,
   deleteSocialPost,
   getSocialPost,
@@ -308,6 +309,20 @@ export function registerSocialContentRoutes(app: AppHono, deps: OwnerRouteDeps) 
       );
       if (!publication) return c.json({ ok: false, error: "Post Version not found" }, 404);
       return c.json({ ok: true, publication });
+    } catch (error) {
+      return socialContentErrorResponse(c, error);
+    }
+  });
+
+  app.post("/api/social/versions/:id/dismiss-failure", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      await requireSocialPublishing(c);
+      const post = await dismissPostVersionFailure(c.env, ownerId, c.req.param("id"));
+      if (!post) return c.json({ ok: false, error: "Post Version not found" }, 404);
+      return c.json({ ok: true, post });
     } catch (error) {
       return socialContentErrorResponse(c, error);
     }

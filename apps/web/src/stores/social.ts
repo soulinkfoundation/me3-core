@@ -557,6 +557,17 @@ export const useSocialStore = defineStore("social", () => {
     return data.post;
   }
 
+  /** Stop asking for a fix on a platform that failed; it stays on the post. */
+  async function dismissPostVersionFailure(versionId: string): Promise<SocialPostDetail> {
+    error.value = null;
+    const data = await api.post<{ post: SocialPostDetail }>(
+      `/social/versions/${encodeURIComponent(versionId)}/dismiss-failure`,
+      {},
+    );
+    if (!data.post) throw new Error("No Social Post returned");
+    return data.post;
+  }
+
   async function deleteSocialPost(postId: string, expectedUpdatedAt: string): Promise<void> {
     error.value = null;
     await api.delete(
@@ -731,6 +742,7 @@ export const useSocialStore = defineStore("social", () => {
     updateSocialPost,
     addPostVersion,
     deletePostVersion,
+    dismissPostVersionFailure,
     draftAltText,
     shortenText,
     deleteSocialPost,

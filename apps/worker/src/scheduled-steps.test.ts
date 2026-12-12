@@ -97,6 +97,12 @@ it("dispatches calendar pushes on the minute cron so reminders arrive on time", 
   expect(dispatchDueBookingReminders).not.toHaveBeenCalled();
 });
 
+it("dispatches due social posts on the minute cron so they go out at their minute", async () => {
+  await worker.scheduled({ cron: CAMPAIGN_DISPATCH_CRON } as ScheduledEvent, {} as Env);
+
+  expect(dispatchDueSocialPublications).toHaveBeenCalledOnce();
+});
+
 it("still dispatches calendar pushes on the minute cron when campaign dispatch fails", async () => {
   vi.mocked(dispatchDueCampaignJobs).mockRejectedValueOnce(new Error("delivery unavailable"));
 

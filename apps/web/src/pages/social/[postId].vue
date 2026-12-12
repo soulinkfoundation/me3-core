@@ -187,8 +187,14 @@ const skippedLabel = computed(() =>
 /** TikTok's consent line sits beside the Post button whenever TikTok is about to be posted. */
 const tiktokPosting = computed(() => ready.value.find((version) => version.platform === "tiktok") || null);
 const tiktokBrandedPolicy = computed(() => (tiktokPosting.value ? tiktokDeclaration(tiktokChoicesFor(tiktokPosting.value)).brandedPolicy : false));
+/** A platform can leave the post until it has gone out or is on its way; one that only failed can go too. */
 const removable = computed(() =>
-  Boolean(active.value && versions.value.length > 1 && !active.value.publicationStatus),
+  Boolean(
+    active.value &&
+      versions.value.length > 1 &&
+      !active.value.publishedCount &&
+      (!active.value.publicationStatus || active.value.publicationStatus === "failed" || active.value.publicationStatus === "cancelled"),
+  ),
 );
 const scheduledIso = computed(() => {
   const resolved = resolveLocalDateTimeToUtc(when.value.date, when.value.time, timezone);

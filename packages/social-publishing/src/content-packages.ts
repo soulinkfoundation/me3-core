@@ -1128,28 +1128,89 @@ export async function deletePostVersion(
   if (existing.approval_status !== "draft") {
     throw new SocialPostInputError("Only draft platform Versions can be removed.", 409);
   }
+  // A platform that only ever failed or was cancelled never went out, so it can go, attempts and all.
   const publication = await env.DB.prepare(
-    "SELECT id FROM social_publications WHERE variant_id = ? LIMIT 1",
+    `SELECT id FROM social_publications
+     WHERE variant_id = ? AND status NOT IN ('failed', 'cancelled') LIMIT 1`,
   )
     .bind(versionId)
     .first<{ id: string }>();
   if (publication) {
     throw new SocialPostInputError(
-      "A platform Version with Publication history cannot be removed.",
+      "A platform that has posted or is posting cannot be removed.",
       409,
     );
   }
 
   const now = monotonicUpdatedAt(existing.post_updated_at);
+  const nothingLive = `NOT EXISTS (
+    SELECT 1 FROM social_publications live
+    WHERE live.variant_id = ? AND live.status NOT IN ('failed', 'cancelled'))`;
   await env.DB.batch([
     env.DB.prepare(
-      "DELETE FROM social_publication_events WHERE variant_id = ?",
-    ).bind(versionId),
-    env.DB.prepare("DELETE FROM social_variants WHERE id = ?").bind(versionId),
+      `DELETE FROM social_publication_events WHERE variant_id = ? AND ${nothingLive}`,
+    ).bind(versionId, versionId),
+    env.DB.prepare(
+      `DELETE FROM social_publications WHERE variant_id = ? AND ${nothingLive}`,
+    ).bind(versionId, versionId),
+    env.DB.prepare(`DELETE FROM social_variants WHERE id = ? AND ${nothingLive}`).bind(versionId, versionId),
     env.DB.prepare(
       "UPDATE social_packages SET updated_at = ? WHERE id = ?",
     ).bind(now, existing.package_id),
   ]);
+  return getSocialPost(env, ownerId, existing.package_id);
+}
+
+/**
+ * The owner sets a failed platform aside: its failed attempts become cancelled, so Social stops
+ * asking for a fix. The platform stays on the Post and can be posted or removed later.
+ */
+export async function dismissPostVersionFailure(
+  env: SocialPostEnv,
+  ownerId: string,
+  versionIdInput: string,
+): Promise<SocialPostDetail | null> {
+  const versionId = requiredText(versionIdInput, "Post Version id is required");
+  const existing = await env.DB.prepare(
+    `SELECT version.id, version.package_id
+     FROM social_variants version
+     JOIN social_packages post ON post.id = version.package_id
+     JOIN sites site ON site.id = post.site_id
+     WHERE version.id = ? AND site.user_id = ?`,
+  )
+    .bind(versionId, ownerId)
+    .first<{ id: string; package_id: string }>();
+  if (!existing) return null;
+  const failed = await env.DB.prepare(
+    "SELECT id FROM social_publications WHERE variant_id = ? AND status = 'failed'",
+  )
+    .bind(versionId)
+    .all<{ id: string }>();
+  const ids = (failed.results || []).map((row) => row.id);
+  if (ids.length) {
+    const now = new Date().toISOString();
+    await env.DB.batch(ids.flatMap((id) => [
+      env.DB.prepare(
+        `UPDATE social_publications
+         SET status = 'cancelled', error_code = 'cancelled:dismissed',
+             error_message = 'Dismissed by the owner.', updated_at = ?
+         WHERE id = ? AND status = 'failed'`,
+      ).bind(now, id),
+      env.DB.prepare(
+        `INSERT INTO social_publication_events (
+           id, publication_id, variant_id, event_type, payload_json, created_at
+         )
+         SELECT ?, ?, ?, 'cancelled', ?, ?
+         WHERE changes() > 0`,
+      ).bind(
+        `social-event-${crypto.randomUUID()}`,
+        id,
+        versionId,
+        JSON.stringify({ action: "cancelled", reason: "dismissed", ownerId }),
+        now,
+      ),
+    ]));
+  }
   return getSocialPost(env, ownerId, existing.package_id);
 }
 

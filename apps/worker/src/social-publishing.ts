@@ -33,6 +33,7 @@ export {
   createPostVersionPublication,
   createSocialPost,
   deletePostVersion,
+  dismissPostVersionFailure,
   ensureLocalSocialDemo,
   deleteSocialPost,
   disconnectSocialPublishingAccount,

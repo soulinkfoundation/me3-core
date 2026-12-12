@@ -266,7 +266,7 @@ export function pausedPostCount(network: SocialNetwork, posts: SocialPostDetail[
 
 export type AttentionItem =
   | { kind: "disconnected"; network: SocialNetwork; label: string; paused: number }
-  | { kind: "failed"; postId: string; title: string; detail: string };
+  | { kind: "failed"; postId: string; versionId: string; title: string; detail: string };
 
 export function attentionItems(posts: SocialPostDetail[], accounts: SocialAccountRow[]): AttentionItem[] {
   const items: AttentionItem[] = [];
@@ -284,6 +284,7 @@ export function attentionItems(posts: SocialPostDetail[], accounts: SocialAccoun
       items.push({
         kind: "failed",
         postId: detail.post.id,
+        versionId: failed.id,
         title: postTitle(detail),
         detail: resultFor(failed).message,
       });
@@ -578,13 +579,14 @@ export function resultFor(version: PostVersion): VersionResult {
     case "outcome_unknown":
       return { state: "unknown", message: "Not confirmed. Check your profile.", action: "mark_posted", actionLabel: "Mark as posted" };
     case "unsupported":
-      return { state: "failed", message: `${label} doesn't accept this post. Edit it and try again.`, action: "edit", actionLabel: "Edit and retry" };
+      // The editor is already open beside the message, so the button sends again rather than just moving the cursor.
+      return { state: "failed", message: `${label} doesn't accept this post. Edit it and try again.`, action: "retry", actionLabel: "Try again" };
     default:
       return {
         state: "failed",
         message: plainError(version.errorMessage) || `${label} didn't accept this post.`,
-        action: "edit",
-        actionLabel: "Edit and retry",
+        action: "retry",
+        actionLabel: "Try again",
       };
   }
 }

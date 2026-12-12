@@ -56,6 +56,7 @@ export {
   addPostVersion,
   createSocialPost,
   deletePostVersion,
+  dismissPostVersionFailure,
   ensureLocalSocialDemo,
   deleteSocialPost,
   getSocialPost,

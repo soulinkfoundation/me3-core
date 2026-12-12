@@ -87,7 +87,7 @@ describe("social posts", () => {
     expect(resultFor(version({ publicationStatus: "failed", failureClass: "retryable" }))).toMatchObject({ action: "retry", actionLabel: "Try again" });
     expect(resultFor(version({ publicationStatus: "failed", failureClass: "reconnect_required" }))).toMatchObject({ action: "reconnect" });
     expect(resultFor(version({ publicationStatus: "failed", failureClass: "outcome_unknown" }))).toMatchObject({ action: "mark_posted", message: "Not confirmed. Check your profile." });
-    expect(resultFor(version({ publicationStatus: "failed", failureClass: "rejected", errorMessage: "Text is too long." }))).toMatchObject({ action: "edit", message: "Text is too long." });
+    expect(resultFor(version({ publicationStatus: "failed", failureClass: "rejected", errorMessage: "Text is too long." }))).toMatchObject({ action: "retry", actionLabel: "Try again", message: "Text is too long." });
     // Provider codes and internal names never reach the owner.
     expect(resultFor(version({ publicationStatus: "failed", failureClass: "rejected", errorMessage: "Publication x_media_upload failed (#100)" })).message).toBe("X didn't accept this post.");
     expect(resultFor(version({ platform: "youtube", publicationStatus: "published" }))).toMatchObject({ message: "Uploaded as a private draft", action: "open_youtube", actionLabel: "Publish in YouTube" });
@@ -126,6 +126,15 @@ describe("social posts", () => {
       text: "Paused until Instagram reconnects",
       tone: "danger",
     });
+  });
+
+  it("names the failed platform so its failure can be dismissed", () => {
+    const failed = post([version({ id: "tiktok-version", platform: "tiktok", publicationStatus: "failed", failureClass: "rejected", errorMessage: "TikTok said no." })]);
+    expect(attentionItems([failed], [account("tiktok")])).toEqual([
+      expect.objectContaining({ kind: "failed", versionId: "tiktok-version", detail: "TikTok said no." }),
+    ]);
+    const dismissed = post([version({ platform: "tiktok", publicationStatus: "cancelled" })]);
+    expect(attentionItems([dismissed], [account("tiktok")])).toEqual([]);
   });
 
   it("suggests the next weekday at 12:30", () => {

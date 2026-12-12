@@ -7,6 +7,7 @@ import {
   createPostVersionPublication,
   createSocialPost,
   deletePostVersion,
+  dismissPostVersionFailure,
   deleteSocialPost,
   dispatchDueSocialPublications,
   getSocialPost,
@@ -419,6 +420,60 @@ describe("Social Posts", () => {
     const xVersion = withX?.versions.find((version) => version.platform === "x");
     const withoutX = await deletePostVersion(env, "owner", xVersion!.id);
     expect(withoutX?.versions.map((version) => version.platform)).toEqual(["linkedin"]);
+  });
+
+  it("removes a platform that only failed, and keeps one that posted", async () => {
+    const { env, publications } = createEnv();
+    const created = await createSocialPost(env, "owner", {
+      siteId: "site-1",
+      sourceType: "pasted",
+      sourceSnapshot: "One source, two platforms.",
+      sourceText: "One source, two platforms.",
+      ideaText: "Two platforms",
+      versions: [
+        { platform: "linkedin", targetAccountId: "linkedin-1", bodyText: "Shared copy." },
+        { platform: "x", targetAccountId: "x-1", bodyText: "Shared copy." },
+      ],
+    });
+    const [linkedin, x] = created.versions;
+    publications.push(
+      { id: "publication-x-failed", variant_id: x!.id, status: "failed" },
+      { id: "publication-linkedin-posted", variant_id: linkedin!.id, status: "published" },
+    );
+
+    const withoutX = await deletePostVersion(env, "owner", x!.id);
+    expect(withoutX?.versions.map((version) => version.platform)).toEqual(["linkedin"]);
+    expect(publications.map((row) => row.id)).toEqual(["publication-linkedin-posted"]);
+
+    const withX = await addPostVersion(env, "owner", created.post.id, {
+      platform: "x",
+      targetAccountId: "x-1",
+      bodyText: "Shared copy.",
+    });
+    expect(withX?.versions).toHaveLength(2);
+    await expect(deletePostVersion(env, "owner", linkedin!.id)).rejects.toThrow(
+      "A platform that has posted or is posting cannot be removed.",
+    );
+  });
+
+  it("dismisses a failed platform without removing it from the post", async () => {
+    const { env, publications, events } = createEnv();
+    const created = await createSocialPost(env, "owner", {
+      siteId: "site-1",
+      sourceType: "pasted",
+      sourceSnapshot: "A post TikTok refused.",
+      sourceText: "A post TikTok refused.",
+      ideaText: "Refused",
+      versions: [{ platform: "linkedin", targetAccountId: "linkedin-1", bodyText: "Copy." }],
+    });
+    const versionId = created.versions[0]!.id;
+    publications.push({ id: "publication-failed", variant_id: versionId, status: "failed" });
+
+    const dismissed = await dismissPostVersionFailure(env, "owner", versionId);
+    expect(dismissed?.versions.map((version) => version.id)).toEqual([versionId]);
+    expect(publications[0]).toMatchObject({ status: "cancelled", error_code: "cancelled:dismissed" });
+    expect(events.at(-1)).toMatchObject({ publication_id: "publication-failed", event_type: "cancelled" });
+    await expect(dismissPostVersionFailure(env, "owner", "missing")).resolves.toBeNull();
   });
 
   it("removes failed drafts from the workspace without deleting delivery history", async () => {
@@ -1066,7 +1121,10 @@ class Statement {
       this.sql.includes("LIMIT 1")
     ) {
       const [versionId] = this.values;
-      const publication = this.state.publications.find((row) => row.variant_id === versionId);
+      const liveOnly = this.sql.includes("NOT IN ('failed', 'cancelled')");
+      const publication = this.state.publications.find(
+        (row) => row.variant_id === versionId && (!liveOnly || !["failed", "cancelled"].includes(String(row.status))),
+      );
       return (publication ? { id: publication.id } : null) as T | null;
     }
     if (
@@ -1373,6 +1431,14 @@ class Statement {
           .map((row) => ({ id: row.id })) as T[],
       };
     }
+    if (this.sql.includes("FROM social_publications") && this.sql.includes("variant_id = ? AND status = 'failed'")) {
+      const [variantId] = this.values;
+      return {
+        results: this.state.publications
+          .filter((row) => row.variant_id === variantId && row.status === "failed")
+          .map((row) => ({ id: row.id })) as T[],
+      };
+    }
     if (this.sql.includes("FROM social_publications") && this.sql.includes("variant_id = ?")) {
       const [variantId] = this.values;
       return {
@@ -1425,6 +1491,17 @@ class Statement {
   }
 
   async run() {
+    if (this.sql.includes("'cancelled:dismissed'")) {
+      const [updatedAt, publicationId] = this.values;
+      const publication = this.state.publications.find((row) => row.id === publicationId && row.status === "failed");
+      if (publication) {
+        publication.status = "cancelled";
+        publication.error_code = "cancelled:dismissed";
+        publication.error_message = "Dismissed by the owner.";
+        publication.updated_at = updatedAt;
+      }
+      return { success: true, meta: { changes: publication ? 1 : 0 } };
+    }
     if (this.sql.includes("INSERT INTO social_packages")) {
       const [
         id,

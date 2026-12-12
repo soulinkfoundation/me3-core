@@ -136,6 +136,9 @@ const MINUTE_SCHEDULED_STEPS: readonly ScheduledStep[] = [
   ["news notifications", dispatchDueNewsNotifications],
   // Held email (Send with Undo, Schedule send) goes out even when no client is open.
   ["held email sends", dispatchDueMailboxSends],
+  // A post scheduled for 12:11 goes at 12:11, not at the next quarter hour; the quarter-hour list repeats it
+  // for installs without the minute cron, and the claim is atomic, so overlapping runs never post twice.
+  ["social publication dispatch", dispatchDueSocialPublications],
 ];
 
 const QUARTER_HOUR_SCHEDULED_STEPS: readonly ScheduledStep[] = [

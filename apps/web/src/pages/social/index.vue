@@ -12,6 +12,7 @@ import SocialMarks from "../../components/social/SocialMarks.vue";
 import SocialNewPost from "../../components/social/SocialNewPost.vue";
 import { useAppToast } from "../../composables/useAppToast";
 import { useSocialData } from "../../composables/useSocialData";
+import { useSocialStore } from "../../stores/social";
 import {
   SOCIAL_NETWORKS,
   SOCIAL_TABS,
@@ -73,6 +74,22 @@ const counts = computed<Record<SocialTab, number>>(() => ({
 }));
 const thumbnails = computed(() => new Map(posts.value.map((detail) => [detail.post.id, postThumbnail(detail, API_BASE)])));
 const attention = computed(() => attentionItems(posts.value, accounts.value));
+const socialStore = useSocialStore();
+const dismissing = ref<string | null>(null);
+
+/** Set a failure aside: the platform stays on the post, and Social stops asking for a fix. */
+async function dismissFailure(versionId: string) {
+  if (dismissing.value) return;
+  dismissing.value = versionId;
+  try {
+    const next = await socialStore.dismissPostVersionFailure(versionId);
+    posts.value = posts.value.map((detail) => (detail.post.id === next.post.id ? next : detail));
+  } catch (caught) {
+    toastError(caught instanceof Error ? caught.message : "Couldn't dismiss that.");
+  } finally {
+    dismissing.value = null;
+  }
+}
 const connectedNetworks = computed(() =>
   SOCIAL_NETWORKS.filter((network) => accountState(network.id, accounts.value) !== "not_connected").map((network) => network.id),
 );
@@ -205,6 +222,14 @@ onMounted(async () => {
             </template>
             <template v-else>
               <span class="social-attention__text"><b>{{ item.title }}</b> {{ item.detail }}</span>
+              <Button
+                color="ghost"
+                shape="pill"
+                size="small"
+                :disabled="dismissing !== null"
+                :aria-label="`Dismiss: ${item.title}`"
+                @click="dismissFailure(item.versionId)"
+              >Dismiss</Button>
               <Button color="outline" shape="pill" size="small" :to="`/social/${encodeURIComponent(item.postId)}`">Fix</Button>
             </template>
           </li>
