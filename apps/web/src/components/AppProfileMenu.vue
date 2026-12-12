@@ -6,6 +6,7 @@ import { api } from "../api";
 import { useAuthStore } from "../stores/auth";
 import { useSitesStore } from "../stores/sites";
 import { useMessagingStore } from "../stores/messaging";
+import { useMailboxCacheStore } from "../stores/mailbox";
 import { APP_FEATURE_ICONS } from "../utils/appFeatures";
 import { ensurePluginAccess, invalidatePluginAccess } from "../utils/pluginAccess";
 import { permanentPublicSiteUrl, resolvePublicProfileUrl } from "../utils/publicSiteUrl";
@@ -19,6 +20,9 @@ const auth = useAuthStore();
 const sites = useSitesStore();
 // People's Soulink conversations: Messages sits first in the menu, with what waits on you, as on the phones.
 const messaging = useMessagingStore();
+// Unread inbox email, beside Email; checked each time the menu opens.
+const mailbox = useMailboxCacheStore();
+const unreadEmail = computed(() => mailbox.folderCounts.inbox ?? 0);
 const route = useRoute();
 const router = useRouter();
 const { toastFromUnknown } = useAppToast();
@@ -80,6 +84,7 @@ function close(restoreFocus = false) { open.value = false; if (restoreFocus) voi
 async function toggle() {
   if (open.value) { close(true); return; }
   open.value = true;
+  void mailbox.loadFolderCounts();
   await nextTick();
   menu.value?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
 }
@@ -145,8 +150,8 @@ onBeforeUnmount(() => {
       <nav aria-label="Go to">
         <RouterLink v-if="showHome" to="/assistant" class="profile-menu__row" role="menuitem" tabindex="-1" aria-label="Home" data-testid="menu-home" @click="close()"><span class="profile-menu__emoji" aria-hidden="true">🏠</span><span>Home</span></RouterLink>
         <RouterLink :to="editSite" class="profile-menu__row" role="menuitem" tabindex="-1" aria-label="Edit website" @click="close()"><span class="profile-menu__emoji" aria-hidden="true">🌐</span><span>Edit website</span></RouterLink>
-        <RouterLink v-if="messaging.status !== 'unavailable'" to="/conversations" class="profile-menu__row" role="menuitem" tabindex="-1" aria-label="Messages" :aria-current="route.path === '/conversations' ? 'page' : undefined" data-testid="menu-messages" @click="close()"><span class="profile-menu__emoji" aria-hidden="true">💬</span><span>Messages</span><span v-if="messaging.waiting > 0" class="profile-menu__count">{{ messaging.waiting }}</span></RouterLink>
-        <RouterLink v-for="destination in destinations" :key="destination.path" :to="destination.path" class="profile-menu__row" :data-tour-target="destination.path === '/accounts' ? 'menu_accounts' : destination.path === '/social' ? 'menu_social' : undefined" role="menuitem" tabindex="-1" :aria-label="destination.label" :aria-current="route.fullPath === destination.path ? 'page' : undefined" @click="close()"><span class="profile-menu__emoji" aria-hidden="true">{{ destination.emoji }}</span><span>{{ destination.label }}</span></RouterLink>
+        <RouterLink v-if="messaging.status !== 'unavailable'" to="/conversations" class="profile-menu__row" role="menuitem" tabindex="-1" aria-label="Messages" :aria-current="route.path === '/conversations' ? 'page' : undefined" data-testid="menu-messages" @click="close()"><span class="profile-menu__emoji" aria-hidden="true">💬</span><span>Messages</span><span v-if="messaging.waiting > 0" class="profile-menu__count">{{ messaging.waiting > 99 ? "99+" : messaging.waiting }}</span></RouterLink>
+        <RouterLink v-for="destination in destinations" :key="destination.path" :to="destination.path" class="profile-menu__row" :data-tour-target="destination.path === '/accounts' ? 'menu_accounts' : destination.path === '/social' ? 'menu_social' : undefined" role="menuitem" tabindex="-1" :aria-label="destination.path === '/email' && unreadEmail > 0 ? `Email, ${unreadEmail} unread` : destination.label" :aria-current="route.fullPath === destination.path ? 'page' : undefined" @click="close()"><span class="profile-menu__emoji" aria-hidden="true">{{ destination.emoji }}</span><span>{{ destination.label }}</span><span v-if="destination.path === '/email' && unreadEmail > 0" class="profile-menu__count">{{ unreadEmail > 99 ? "99+" : unreadEmail }}</span></RouterLink>
       </nav>
       <div class="profile-menu__settings">
         <RouterLink to="/agent" class="profile-menu__row" role="menuitem" tabindex="-1" @click="close()"><UiIcon name="Brain" :size="18" />Your assistant</RouterLink>

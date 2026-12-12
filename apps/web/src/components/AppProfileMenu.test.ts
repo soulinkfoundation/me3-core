@@ -2,6 +2,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { h } from "vue";
 import { createPinia } from "pinia";
 import { useAuthStore } from "../stores/auth";
+import { useMailboxCacheStore } from "../stores/mailbox";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../api";
@@ -131,6 +132,28 @@ describe("AppProfileMenu optional plugin links", () => {
     expect(wrapper.get('[aria-label="Campaigns"]').text()).toContain("📮");
     expect(wrapper.find('[aria-label="App connections"]').exists()).toBe(false);
     expect(wrapper.find('[aria-label="Plugins"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it("shows the unread inbox count beside Email, and nothing when it is zero", async () => {
+    const wrapper = await mountProfileMenu([]);
+    expect(wrapper.find('a[href="/email"] .profile-menu__count').exists()).toBe(false);
+
+    const mailbox = useMailboxCacheStore(wrapper.vm.$pinia);
+    mailbox.setFolderCount("inbox", 7);
+    await flushPromises();
+    expect(wrapper.get('a[href="/email"] .profile-menu__count').text()).toBe("7");
+    expect(wrapper.get('a[href="/email"]').attributes("aria-label")).toBe("Email, 7 unread");
+
+    mailbox.setFolderCount("inbox", 140);
+    await flushPromises();
+    expect(wrapper.get('a[href="/email"] .profile-menu__count').text()).toBe("99+");
+    wrapper.unmount();
+  });
+
+  it("checks the inbox count when the menu opens", async () => {
+    const wrapper = await mountProfileMenu([]);
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith(expect.stringContaining("folder=inbox&direction=all&unread=1&limit=0"));
     wrapper.unmount();
   });
 
