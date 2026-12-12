@@ -34,12 +34,11 @@ import {
   formatWhen,
   networkLabel,
   postTitle,
-  resultFor,
   SOCIAL_NETWORKS,
   socialNetwork,
   versionChecks,
   documentRule,
-  finishLink,
+  statusLine,
   isImageAsset,
   markState,
   markStatus,
@@ -100,7 +99,7 @@ const missing = ref(false);
 const activeId = ref<string>("");
 const texts = ref<Record<string, string>>({});
 const savingIds = ref(new Set<string>());
-const busy = ref<"schedule" | "post" | "move" | "cancel" | "delete" | "upload" | "add" | "remove" | "duplicate" | "shorten" | null>(null);
+const busy = ref<"schedule" | "post" | "move" | "cancel" | "delete" | "upload" | "add" | "remove" | "duplicate" | "shorten" | "dismiss" | null>(null);
 const accountsOpen = ref(false);
 const confirmDelete = ref(false);
 const postMenu = ref<HTMLDetailsElement | null>(null);
@@ -164,7 +163,12 @@ const historyOpen = ref(false);
 const activeHistory = computed(() => active.value?.publishedHistory || []);
 const canPostAgain = computed(() => Boolean(active.value && !againVersion.value && active.value.publicationStatus === "published"));
 const pending = computed(() =>
-  againVersion.value ? [againVersion.value] : versions.value.filter((version) => !IN_FLIGHT.has(version.publicationStatus || "") && version.publicationStatus !== "published"),
+  // A failed platform is retried from its own status line, so the main button only sends what hasn't gone yet.
+  againVersion.value
+    ? [againVersion.value]
+    : versions.value.filter(
+        (version) => !IN_FLIGHT.has(version.publicationStatus || "") && version.publicationStatus !== "published" && version.publicationStatus !== "failed",
+      ),
 );
 const scheduledVersions = computed(() => versions.value.filter((version) => version.publicationStatus === "scheduled"));
 function firstBlocker(version: PostVersion): string | null {
@@ -221,9 +225,12 @@ const scheduleLabel = computed(() => {
   const count = schedulable.value.length;
   return count > 1 ? `Schedule ${count}` : "Schedule";
 });
+/** The button names where it posts, so "Post to 2 platforms" never leaves the owner guessing which two. */
 const postNowLabel = computed(() => {
-  const count = ready.value.length;
-  return count > 1 ? `Post to ${count} platforms now` : "Post now";
+  const names = ready.value.map((version) => networkLabel(version.platform));
+  if (names.length === 1) return `Post to ${names[0]} now`;
+  if (names.length === 2) return `Post to ${names[0]} and ${names[1]} now`;
+  return names.length ? `Post to ${names.length} platforms now` : "Post now";
 });
 /** The thin bar at the top of the app runs while any platform is posting. */
 const anyPosting = computed(() => versions.value.some((version) => markState(version) === "posting"));
@@ -234,20 +241,17 @@ const tabStates = computed(() =>
     return state ? [[version.id, state]] : [];
   })) as Record<string, MarkState>,
 );
-const activePosting = computed(() => Boolean(active.value && markState(active.value) === "posting"));
-/** A failed platform's one-line reason and next step sit in the footer while its tab is open. */
-const activeFailure = computed(() => {
-  return active.value && markState(active.value) === "failed" ? resultFor(active.value) : null;
-});
-/** Each posted platform ends on one button: view it, open the app, or finish in YouTube. */
-const finishLinks = computed(() =>
-  againVersion.value ? [] : versions.value.flatMap((version) => {
-    const link = finishLink(version, activeAccount(version.platform, accounts.value)?.handle);
-    return link ? [{ id: version.id, ...link }] : [];
-  }).sort((a, b) => Number(a.primary) - Number(b.primary)),
+/** Once anything has been scheduled or sent, each platform gets one status line with its one next step. */
+const statusRows = computed(() =>
+  versions.value.map((version) => ({ version, line: statusLine(version, activeAccount(version.platform, accounts.value)?.handle) })),
 );
+const showStatus = computed(() => !againVersion.value && versions.value.some((version) => version.publicationStatus));
+const statusMenu = ref<string | null>(null);
+function canRemove(version: PostVersion) {
+  return versions.value.length > 1 && !version.publishedCount;
+}
 const showBar = computed(() =>
-  Boolean(pending.value.length || scheduledVersions.value.length || activePosting.value || finishLinks.value.length || canPostAgain.value),
+  Boolean(pending.value.length || scheduledVersions.value.length || canPostAgain.value),
 );
 const activeChecks = computed(() => (active.value ? versionChecks(withText(active.value), capabilities.value, accounts.value) : []));
 const activeImages = computed(() => (active.value?.assetManifest || []).filter(isImageAsset));
@@ -808,6 +812,23 @@ async function removePlatform() {
   }
 }
 
+async function dismissFailure(version: PostVersion) {
+  statusMenu.value = null;
+  if (busy.value) return;
+  busy.value = "dismiss";
+  try {
+    setDetail(await social.dismissPostVersionFailure(version.id));
+  } catch (caught) {
+    toastFromUnknown(caught, `Couldn't dismiss ${networkLabel(version.platform)}.`);
+  } finally {
+    busy.value = null;
+  }
+}
+
+function closeStatusMenu(event: MouseEvent) {
+  if (!(event.target as Element | null)?.closest?.(".post-status__more")) statusMenu.value = null;
+}
+
 function setTitle(version: PostVersion, title: string) {
   replaceVersion({ ...version, title });
   void saveVersion(version, { title });
@@ -1144,9 +1165,13 @@ watch(activeId, (next) => {
   if (platform && route.query.platform !== platform) void router.replace({ query: { ...route.query, platform } });
 });
 
-onBeforeUnmount(() => window.clearTimeout(postingPoll));
+onBeforeUnmount(() => {
+  window.clearTimeout(postingPoll);
+  window.removeEventListener("click", closeStatusMenu);
+});
 
 onMounted(async () => {
+  window.addEventListener("click", closeStatusMenu);
   await data.load();
   if (data.locked.value || data.loadFailed.value) return;
   try {
@@ -1461,6 +1486,56 @@ onMounted(async () => {
           </ul>
         </div>
 
+        <ul v-if="showStatus" class="post-status" aria-label="Where it went">
+          <li v-for="{ version, line } in statusRows" :key="version.id" :class="{ 'is-active': active?.id === version.id }">
+            <button type="button" class="post-status__who" @click="flushText(active?.id || ''); activeId = version.id">
+              <SocialMarks
+                :platforms="[version.platform]"
+                :states="tabStates[version.id] ? { [version.platform]: tabStates[version.id]! } : undefined"
+              />
+              <span class="post-status__name">{{ networkLabel(version.platform) }}</span>
+            </button>
+            <span class="post-status__text" :class="`post-status__text--${line.tone}`" :role="line.tone === 'bad' ? 'alert' : undefined">{{ line.text }}</span>
+            <Button
+              v-if="line.link"
+              :href="line.link.href"
+              target="_blank"
+              rel="noopener"
+              color="outline"
+              shape="pill"
+              size="compact"
+            >{{ line.link.label }}</Button>
+            <Button
+              v-else-if="line.result"
+              :color="line.result.action === 'mark_posted' ? 'outline' : 'primary'"
+              shape="pill"
+              size="compact"
+              :disabled="busy !== null"
+              @click="runResult(version, line.result)"
+            >{{ line.result.actionLabel }}</Button>
+            <span v-if="line.failed" class="post-status__more">
+              <button
+                type="button"
+                class="post-status__more-btn"
+                :aria-label="`More for ${networkLabel(version.platform)}`"
+                :aria-expanded="statusMenu === version.id"
+                @click="statusMenu = statusMenu === version.id ? null : version.id"
+              ><UiIcon name="Ellipsis" :size="16" /></button>
+              <span v-if="statusMenu === version.id" class="post-status__menu" role="menu">
+                <button type="button" role="menuitem" :disabled="busy !== null" @click="dismissFailure(version)">Dismiss</button>
+                <button
+                  v-if="canRemove(version)"
+                  type="button"
+                  role="menuitem"
+                  class="is-danger"
+                  :disabled="busy !== null"
+                  @click="statusMenu = null; confirmRemove = version"
+                >Remove {{ networkLabel(version.platform) }} from this post</button>
+              </span>
+            </span>
+          </li>
+        </ul>
+
         <footer v-if="showBar" class="post-bar" :class="{ 'post-bar--again': againVersion }">
           <Button v-if="againVersion" color="ghost" shape="soft" size="compact" :disabled="busy !== null" @click="againId = null">Cancel</Button>
           <div v-if="showWhen" class="post-bar__when">
@@ -1473,18 +1548,6 @@ onMounted(async () => {
           <div class="post-bar__actions">
             <span v-if="scheduledVersions.length && !pending.length && scheduleInPast" class="post-bar__hint post-bar__hint--skip">That time has passed.</span>
             <span v-else-if="blockers.length && ready.length" class="post-bar__hint post-bar__hint--skip">Skipping {{ skippedLabel }}.</span>
-            <span v-if="activePosting" class="post-bar__status" role="status">Posting to {{ networkLabel(active!.platform) }}…</span>
-            <template v-else-if="activeFailure">
-              <span class="post-bar__status post-bar__status--failed" role="status">{{ activeFailure.message }}</span>
-              <Button
-                v-if="activeFailure.action"
-                :color="activeFailure.action === 'mark_posted' ? 'outline' : 'primary'"
-                shape="pill"
-                size="compact"
-                :disabled="busy !== null"
-                @click="runResult(active!, activeFailure)"
-              >{{ activeFailure.actionLabel }}</Button>
-            </template>
             <Button
               v-if="canPostAgain"
               color="outline"
@@ -1493,16 +1556,6 @@ onMounted(async () => {
               :disabled="busy !== null"
               @click="startPostAgain"
             >Post again</Button>
-            <Button
-              v-for="link in finishLinks"
-              :key="link.id"
-              :href="link.href"
-              target="_blank"
-              rel="noopener"
-              :color="link.primary && !pending.length ? 'primary' : 'outline'"
-              shape="pill"
-              size="compact"
-            >{{ link.label }}</Button>
             <template v-if="scheduledVersions.length && !pending.length">
               <Button class="post-header__quiet" color="ghost" shape="soft" size="compact" :disabled="busy !== null" @click="confirmCancel = true">Cancel schedule</Button>
               <Button color="primary" shape="pill" size="compact" :disabled="busy !== null || !scheduledIso || scheduleInPast" @click="moveSchedule">
@@ -1754,6 +1807,26 @@ onMounted(async () => {
 
 .post-preview { position: sticky; top: calc(var(--app-topbar-height, 0px) + 12px); align-self: start; min-width: 0; }
 
+.post-status { list-style: none; margin: 18px 0 0; padding: 0; border: 1px solid var(--ui-border); border-radius: 12px; }
+.post-status li { display: flex; align-items: center; gap: 10px; padding: 8px 10px; }
+.post-status li + li { border-top: 1px solid var(--ui-border); }
+.post-status li.is-active { background: var(--ui-surface-muted, rgba(255, 255, 255, 0.04)); }
+.post-status li:first-child { border-radius: 11px 11px 0 0; }
+.post-status li:last-child { border-radius: 0 0 11px 11px; }
+.post-status__who { display: flex; align-items: center; gap: 8px; flex: none; width: 118px; padding: 0; border: 0; background: none; color: var(--ui-text); font: inherit; font-size: 13px; font-weight: 600; text-align: left; cursor: pointer; }
+.post-status__text { flex: 1 1 auto; min-width: 0; color: var(--ui-text-muted); font-size: 12.5px; line-height: 1.4; }
+.post-status__text--bad { color: var(--ui-danger); }
+.post-status__more { position: relative; flex: none; }
+.post-status__more-btn { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--ui-text-muted); cursor: pointer; }
+.post-status__more-btn:hover { background: var(--ui-surface-muted, rgba(255, 255, 255, 0.06)); color: var(--ui-text); }
+.post-status__menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 5; display: grid; min-width: 220px; padding: 4px; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-surface, #16191d); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.post-status__menu button { white-space: nowrap; padding: 8px 10px; border: 0; border-radius: 6px; background: none; color: var(--ui-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.post-status__menu button:hover { background: var(--ui-surface-muted, rgba(255, 255, 255, 0.06)); }
+.post-status__menu .is-danger { color: var(--ui-danger); }
+@media (max-width: 640px) {
+  .post-status li { flex-wrap: wrap; }
+  .post-status__text { flex-basis: calc(100% - 128px); }
+}
 .post-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 10px; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--ui-border); }
 .post-bar__when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .post-bar__when input { padding: 6px 10px; font-size: 13px; }

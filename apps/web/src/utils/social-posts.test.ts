@@ -14,6 +14,7 @@ import {
   postThumbnail,
   postTitle,
   resultFor,
+  statusLine,
   finishLink,
   markState,
   markStatus,
@@ -135,6 +136,24 @@ describe("social posts", () => {
     ]);
     const dismissed = post([version({ platform: "tiktok", publicationStatus: "cancelled" })]);
     expect(attentionItems([dismissed], [account("tiktok")])).toEqual([]);
+  });
+
+  it("gives each platform one status line with at most one next step", () => {
+    expect(statusLine(version({ platform: "x", publicationStatus: "published", platformPostUrl: "https://x.com/i/1" }))).toMatchObject({
+      tone: "ok",
+      link: { label: "View", href: "https://x.com/i/1" },
+      failed: false,
+    });
+    expect(statusLine(version({ platform: "instagram", publicationStatus: "queued", failureClass: "retryable" }))).toMatchObject({
+      tone: "wait",
+      text: "Instagram is still working on it. ME3 tries again automatically.",
+      link: null,
+    });
+    const refused = statusLine(version({ platform: "tiktok", publicationStatus: "failed", failureClass: "rejected", errorMessage: "TikTok said no." }));
+    expect(refused).toMatchObject({ tone: "bad", text: "TikTok said no.", failed: true });
+    expect(refused.result).toMatchObject({ action: "retry", actionLabel: "Try again" });
+    expect(statusLine(version({ publicationStatus: "cancelled", errorCode: "cancelled:dismissed" }))).toMatchObject({ tone: "muted", text: "Dismissed. Not sent." });
+    expect(statusLine(version())).toMatchObject({ text: "Not sent yet", failed: false });
   });
 
   it("suggests the next weekday at 12:30", () => {

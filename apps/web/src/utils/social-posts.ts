@@ -640,6 +640,49 @@ export function finishLink(
   return null;
 }
 
+export type StatusLine = {
+  tone: "ok" | "wait" | "bad" | "muted";
+  text: string;
+  /** A link out (View, Publish in YouTube) or an action on the page (Try again, Reconnect). */
+  link: { label: string; href: string } | null;
+  result: VersionResult | null;
+  /** A failure the owner can set aside or remove from the post. */
+  failed: boolean;
+};
+
+/** One line per platform under the editor: what happened there and its one next step. */
+export function statusLine(version: PostVersion, handle?: string | null): StatusLine {
+  const label = networkLabel(version.platform);
+  switch (version.publicationStatus) {
+    case "published": {
+      const result = resultFor(version);
+      const link = finishLink(version, handle);
+      // The row already names the platform, so "View on X" is just "View".
+      const linkLabel = link?.label.startsWith("View on ") ? "View" : link?.label;
+      return { tone: "ok", text: result.message, link: link ? { label: linkLabel!, href: link.href } : null, result: null, failed: false };
+    }
+    case "queued":
+    case "publishing":
+      return {
+        tone: "wait",
+        text: version.failureClass === "retryable" ? `${label} is still working on it. ME3 tries again automatically.` : "Posting…",
+        link: null,
+        result: null,
+        failed: false,
+      };
+    case "scheduled":
+      return { tone: "wait", text: `Scheduled for ${formatWhen(version.scheduledFor)}`, link: null, result: null, failed: false };
+    case "failed": {
+      const result = resultFor(version);
+      return { tone: "bad", text: result.message, link: null, result: result.action ? result : null, failed: true };
+    }
+    case "cancelled":
+      return { tone: "muted", text: version.errorCode === "cancelled:dismissed" ? "Dismissed. Not sent." : "Not sent", link: null, result: null, failed: false };
+    default:
+      return { tone: "muted", text: "Not sent yet", link: null, result: null, failed: false };
+  }
+}
+
 /** Provider messages can carry codes and internal names; keep the first plain sentence. */
 function plainError(message: string | null | undefined): string | null {
   const text = message?.replace(/\s+/g, " ").trim();
