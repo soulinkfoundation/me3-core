@@ -32,6 +32,9 @@ export type SoulinkNode = { id: string; displayName: string; handle: string; ava
 /** "People who already have my email can find me on ME3": separate from the public profile, on by default. */
 export type ContactDiscovery = { enabled: boolean; noticeSeen: boolean };
 
+/** The owner's verified phone number, as Soulink shows it back: only the country code and the last two digits. */
+export type MemberPhone = { callingCode: string; lastDigits: string };
+
 /** Where the switch lives in Settings: App Connections, under Soulink. */
 export const CONTACT_DISCOVERY_ANCHOR = "contact-discovery";
 export const CONTACT_DISCOVERY_SETTING_ROUTE = { path: "/account", query: { section: "soulink" }, hash: `#${CONTACT_DISCOVERY_ANCHOR}` };
@@ -115,6 +118,8 @@ export const useMessagingStore = defineStore("messaging", () => {
   const revision = ref(0);
   /** Null until Soulink answers, and when it can't (an older Soulink, or not connected): the setting is then hidden. */
   const contactDiscovery = ref<ContactDiscovery | null>(null);
+  const phone = ref<MemberPhone | null>(null);
+  const phoneAvailable = ref(false);
   let session: MessagingSession | null = null;
   let channels: Channel[] = [];
   let unsubscribe: (() => void) | null = null;
@@ -225,6 +230,8 @@ export const useMessagingStore = defineStore("messaging", () => {
     me.value = null;
     session = null;
     contactDiscovery.value = null;
+    phone.value = null;
+    phoneAvailable.value = false;
     status.value = "idle";
     if (chat) await chat.disconnectUser().catch(() => undefined);
   }
@@ -341,18 +348,54 @@ export const useMessagingStore = defineStore("messaging", () => {
   }
 
   /**
-   * ME3 contacts already on Soulink, matched by hashed email. Raw emails never leave this browser. A match needs the
-   * other person's "let contacts find me" setting to be on; their public profile setting doesn't matter.
+   * ME3 contacts already on Soulink, matched by hashed email or phone number. The emails and numbers themselves never
+   * leave this browser. A match needs the other person's "let contacts find me" setting to be on; their public profile
+   * setting doesn't matter. Numbers are only looked up once the owner has verified their own.
    */
-  async function contactMatches(emails: string[]): Promise<SoulinkNode[]> {
-    const hashes = (await Promise.all(emails.map(emailHash))).filter((hash): hash is string => Boolean(hash));
-    if (!hashes.length) return [];
-    const found: SoulinkNode[] = [];
-    for (let index = 0; index < hashes.length; index += 500) {
-      const result = await soulink<{ matches: Array<{ hash: string; node: SoulinkNode }> }>("POST", "/api/contacts/matches", { hashes: hashes.slice(index, index + 500) });
-      found.push(...result.matches.map((match) => match.node));
+  async function contactMatches(emails: string[], phones: string[] = []): Promise<SoulinkNode[]> {
+    const hashes = [...new Set((await Promise.all(emails.map(emailHash))).filter((hash): hash is string => Boolean(hash)))];
+    const callingCode = phone.value?.callingCode;
+    const phoneHashes = callingCode
+      ? [...new Set((await Promise.all(phones.map((number) => phoneHash(number, callingCode)))).filter((hash): hash is string => Boolean(hash)))]
+      : [];
+    const found = new Map<string, SoulinkNode>();
+    for (let index = 0; index < Math.max(hashes.length, phoneHashes.length); index += 500) {
+      const result = await soulink<{ matches: Array<{ hash: string; node: SoulinkNode }> }>("POST", "/api/contacts/matches", {
+        hashes: hashes.slice(index, index + 500),
+        phoneHashes: phoneHashes.slice(index, index + 500),
+      });
+      for (const match of result.matches) found.set(match.node.id, match.node);
     }
-    return found.filter((node) => node.id !== me.value);
+    return [...found.values()].filter((node) => node.id !== me.value);
+  }
+
+  /** Fails quietly: an older Soulink, or one without text messages set up, simply shows no phone number row. */
+  async function loadPhone() {
+    try {
+      const result = await soulink<{ available?: boolean; phone?: MemberPhone | null }>("GET", "/api/me/phone");
+      phoneAvailable.value = result.available === true;
+      phone.value = memberPhoneFrom(result.phone);
+    } catch {
+      phoneAvailable.value = false;
+      phone.value = null;
+    }
+  }
+
+  /** Texts a code to the number as typed. Returns it in international form, to show back and to confirm with. */
+  async function startPhone(number: string): Promise<string> {
+    const region = navigator.language.split("-")[1]?.toUpperCase();
+    const result = await soulink<{ number: string }>("POST", "/api/me/phone/start", { number, ...(region?.length === 2 ? { region } : {}) });
+    return result.number;
+  }
+
+  async function confirmPhone(number: string, code: string) {
+    const result = await soulink<{ phone: MemberPhone }>("POST", "/api/me/phone/verify", { number, code });
+    phone.value = memberPhoneFrom(result.phone);
+  }
+
+  async function removePhone() {
+    await soulink("DELETE", "/api/me/phone");
+    phone.value = null;
   }
 
   /** Fails quietly: an older Soulink has no such setting, so the switch and notice simply don't show. */
@@ -396,9 +439,44 @@ export const useMessagingStore = defineStore("messaging", () => {
     status, ready, cards, me, client, sentDrafts, revision, waiting,
     start, stop, channel, watched, send, markRead, startConversation, markDraftSent,
     accept, decline, block, unblock, isBlocked, report, people, contactMatches,
+    phone, phoneAvailable, loadPhone, startPhone, confirmPhone, removePhone,
     contactDiscovery, contactDiscoveryNotice, loadContactDiscovery, setContactDiscovery, dismissContactDiscoveryNotice,
   };
 });
+
+function memberPhoneFrom(value: unknown): MemberPhone | null {
+  const data = value as Partial<MemberPhone> | null;
+  if (!data || typeof data.callingCode !== "string" || typeof data.lastDigits !== "string") return null;
+  return { callingCode: data.callingCode, lastDigits: data.lastDigits };
+}
+
+/**
+ * A contact's number in international form ("+447700900001"), read with the owner's own country code when it was
+ * saved without one. The phone apps follow the same rules, so everyone's hashes agree.
+ */
+export function internationalNumber(raw: string, callingCode: string): string | null {
+  const trimmed = raw.trim();
+  const digits = trimmed.replace(/\D/g, "");
+  let full: string;
+  if (trimmed.startsWith("+")) full = digits;
+  else if (digits.startsWith("00")) full = digits.slice(2);
+  else if (digits.startsWith("0")) full = callingCode + digits.slice(1);
+  else if (callingCode === "1" && digits.length === 11 && digits.startsWith("1")) full = digits;
+  else full = callingCode + digits;
+  return full.length >= 8 && full.length <= 15 ? `+${full}` : null;
+}
+
+/** Soulink's phone hash: SHA-256 of the international number, base64url, 43 characters. */
+export async function phoneHash(raw: string, callingCode: string): Promise<string | null> {
+  const number = internationalNumber(raw, callingCode);
+  return number ? sha256Base64Url(number) : null;
+}
+
+async function sha256Base64Url(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  const base64 = btoa(String.fromCharCode(...new Uint8Array(digest)));
+  return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "").slice(0, 43);
+}
 
 function contactDiscoveryFrom(value: unknown): ContactDiscovery | null {
   const data = value as Partial<ContactDiscovery> | null;
@@ -410,7 +488,5 @@ function contactDiscoveryFrom(value: unknown): ContactDiscovery | null {
 export async function emailHash(email: string): Promise<string | null> {
   const normalized = email.trim().toLowerCase();
   if (!normalized.includes("@")) return null;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(normalized));
-  const base64 = btoa(String.fromCharCode(...new Uint8Array(digest)));
-  return base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "").slice(0, 43);
+  return sha256Base64Url(normalized);
 }

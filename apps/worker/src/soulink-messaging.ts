@@ -173,6 +173,10 @@ const SOULINK_CHAT_CALLS: ReadonlyArray<{ method: string; path: RegExp }> = [
   // Whether people who hold the owner's email can find them on ME3.
   { method: "GET", path: /^\/api\/me\/contact-discovery$/ },
   { method: "PUT", path: /^\/api\/me\/contact-discovery$/ },
+  // The owner's own phone number, verified by a texted code, so people who hold it find them.
+  { method: "GET", path: /^\/api\/me\/phone$/ },
+  { method: "DELETE", path: /^\/api\/me\/phone$/ },
+  { method: "POST", path: /^\/api\/me\/phone\/(start|verify)$/ },
 ];
 
 export function isSoulinkChatCall(method: string, path: string): boolean {

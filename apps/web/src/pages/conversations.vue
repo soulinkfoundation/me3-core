@@ -80,7 +80,9 @@ async function openNewMessage() {
   try {
     if (!contacts.contacts.length) await contacts.fetchContacts().catch(() => undefined);
     const emails = contacts.contacts.map((contact) => contact.email).filter((email): email is string => Boolean(email));
-    const [matched, linked] = await Promise.all([messaging.contactMatches(emails).catch(() => []), messaging.people()]);
+    const phones = contacts.contacts.map((contact) => contact.phone).filter((phone): phone is string => Boolean(phone));
+    if (phones.length && !messaging.phone) await messaging.loadPhone();
+    const [matched, linked] = await Promise.all([messaging.contactMatches(emails, phones).catch(() => []), messaging.people()]);
     closePeople.value = uniquePeople(matched);
     const closeIds = new Set(closePeople.value.map((node) => node.id));
     linkedPeople.value = uniquePeople(linked).filter((node) => !closeIds.has(node.id));

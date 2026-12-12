@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import type { Channel } from "stream-chat";
 import { api } from "../api";
-import { emailHash, snapshotChannel, useMessagingStore } from "./messaging";
+import { emailHash, internationalNumber, phoneHash, snapshotChannel, useMessagingStore } from "./messaging";
 
 vi.mock("../api", () => ({
   API_BASE: "/api",
@@ -57,6 +57,70 @@ describe("messaging store helpers", () => {
 // Failure modes: a failed save that leaves the switch showing what Soulink didn't store; the one-time notice coming
 // back after OK, or never showing; an older Soulink (404) surfacing an error or a switch that can't work; calls that
 // skip Core's pass-through or the Soulink session.
+// Failure modes: a number normalised differently from the phone apps (so hashes never match), numbers looked up before
+// the owner has verified their own, or the add/remove calls missing the pass-through.
+describe("messaging store: phone number", () => {
+  const headers = { headers: { "X-Soulink-Session": "session-token" } };
+
+  beforeEach(() => {
+    setActivePinia(createPinia());
+    vi.clearAllMocks();
+    vi.mocked(api.post).mockResolvedValue({ soulinkSessionToken: "session-token", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+  });
+
+  it("reads contact numbers the same way the phone apps do", async () => {
+    const cases: Array<[string, string, string | null]> = [
+      ["07700 900001", "44", "+447700900001"], ["+44 7700 900001", "44", "+447700900001"], ["0044 7700 900001", "44", "+447700900001"],
+      ["7700900001", "44", "+447700900001"], ["(020) 7946-0018", "44", "+442079460018"], ["123", "44", null],
+      ["(415) 555-2671", "1", "+14155552671"], ["1 415 555 2671", "1", "+14155552671"], ["+1 415 555 2671", "1", "+14155552671"],
+    ];
+    for (const [raw, callingCode, expected] of cases) expect(internationalNumber(raw, callingCode), raw).toBe(expected);
+    expect(await phoneHash("07700 900001", "44")).toBe(createHash("sha256").update("+447700900001").digest("base64url").slice(0, 43));
+  });
+
+  it("shows nothing when Soulink can't say, and adds then removes a number through the pass-through", async () => {
+    const store = useMessagingStore();
+    vi.mocked(api.get).mockRejectedValueOnce(new Error("Not found"));
+    await store.loadPhone();
+    expect(store.phoneAvailable).toBe(false);
+
+    vi.mocked(api.get).mockResolvedValue({ available: true, phone: null });
+    await store.loadPhone();
+    expect(store.phoneAvailable).toBe(true);
+    expect(store.phone).toBeNull();
+
+    vi.mocked(api.post).mockResolvedValueOnce({ number: "+447700900001" });
+    expect(await store.startPhone("07700 900001")).toBe("+447700900001");
+    expect(vi.mocked(api.post).mock.calls.at(-1)?.[0]).toBe("/messaging/soulink/api/me/phone/start");
+    expect(vi.mocked(api.post).mock.calls.at(-1)?.[1]).toMatchObject({ number: "07700 900001" });
+
+    vi.mocked(api.post).mockResolvedValueOnce({ available: true, phone: { callingCode: "44", lastDigits: "01" } });
+    await store.confirmPhone("+447700900001", "123456");
+    expect(api.post).toHaveBeenLastCalledWith("/messaging/soulink/api/me/phone/verify", { number: "+447700900001", code: "123456" }, headers);
+    expect(store.phone).toEqual({ callingCode: "44", lastDigits: "01" });
+
+    vi.mocked(api.delete).mockResolvedValue({ available: true, phone: null });
+    await store.removePhone();
+    expect(api.delete).toHaveBeenCalledWith("/messaging/soulink/api/me/phone", headers);
+    expect(store.phone).toBeNull();
+  });
+
+  it("only looks contact numbers up once the owner has a verified number", async () => {
+    const store = useMessagingStore();
+    const node = { id: "node_erum", displayName: "Erum", handle: "erum", avatarUrl: null };
+    vi.mocked(api.post).mockImplementation(async (path: string) => path.endsWith("/contacts/matches")
+      ? { matches: [{ hash: "h", node }] }
+      : { soulinkSessionToken: "session-token", expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+    await store.contactMatches(["erum@example.com"], ["07700 900001"]);
+    expect(vi.mocked(api.post).mock.calls.at(-1)?.[1]).toMatchObject({ phoneHashes: [] });
+
+    vi.mocked(api.get).mockResolvedValue({ available: true, phone: { callingCode: "44", lastDigits: "02" } });
+    await store.loadPhone();
+    expect(await store.contactMatches([], ["07700 900001"])).toEqual([node]);
+    expect(vi.mocked(api.post).mock.calls.at(-1)?.[1]).toEqual({ hashes: [], phoneHashes: [await phoneHash("07700 900001", "44")] });
+  });
+});
+
 describe("messaging store: let contacts find me", () => {
   const endpoint = "/messaging/soulink/api/me/contact-discovery";
   const headers = { headers: { "X-Soulink-Session": "session-token" } };

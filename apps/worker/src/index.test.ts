@@ -13799,6 +13799,10 @@ describe("ME3 Worker auth", () => {
           ["POST", "/api/contacts/matches", { hashes: ["abc"] }],
           ["GET", "/api/me/contact-discovery"],
           ["PUT", "/api/me/contact-discovery", { enabled: false }],
+          ["GET", "/api/me/phone"],
+          ["POST", "/api/me/phone/start", { number: "07700 900001", region: "GB" }],
+          ["POST", "/api/me/phone/verify", { number: "+447700900001", code: "123456" }],
+          ["DELETE", "/api/me/phone"],
         ];
         for (const [method, path, body] of cases) {
           const response = await through(env, cookie, method, path, body);

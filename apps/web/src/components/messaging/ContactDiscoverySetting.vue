@@ -2,6 +2,7 @@
 import { nextTick, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import AppSwitch from "../AppSwitch.vue";
+import PhoneNumberSetting from "./PhoneNumberSetting.vue";
 import { useAppToast } from "../../composables/useAppToast";
 import { CONTACT_DISCOVERY_ANCHOR, useMessagingStore } from "../../stores/messaging";
 
@@ -44,12 +45,15 @@ async function save(enabled: boolean) {
 </script>
 
 <template>
-  <div v-if="messaging.ready && messaging.contactDiscovery" :id="CONTACT_DISCOVERY_ANCHOR" ref="row" class="contact-discovery">
-    <div class="contact-discovery__copy">
-      <span class="contact-discovery__title">Let contacts find me</span>
+  <template v-if="messaging.ready && messaging.contactDiscovery">
+    <div :id="CONTACT_DISCOVERY_ANCHOR" ref="row" class="contact-discovery">
+      <div class="contact-discovery__copy">
+        <span class="contact-discovery__title">Let contacts find me</span>
+      </div>
+      <AppSwitch :model-value="messaging.contactDiscovery.enabled" label="Let contacts find me" :disabled="saving" @update:model-value="save" />
     </div>
-    <AppSwitch :model-value="messaging.contactDiscovery.enabled" label="Let contacts find me" :disabled="saving" @update:model-value="save" />
-  </div>
+    <PhoneNumberSetting />
+  </template>
 </template>
 
 <style scoped>
