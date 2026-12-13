@@ -44,7 +44,7 @@ describe("uploadDriveFiles", () => {
     const [endpoint, form] = apiUpload.mock.calls[0]!;
     expect(endpoint).toBe("/files/upload");
     expect((form as FormData).get("folderId")).toBe("folder-1");
-    expect((form as FormData).get("files")).toBe(file);
+    expect(((form as FormData).get("files") as File).name).toBe("image.jpg");
     expect(progress).toEqual([0, 100]);
   });
 

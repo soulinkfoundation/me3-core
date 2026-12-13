@@ -63,7 +63,9 @@ async function uploadSimpleFile<T extends DriveUploadRecord>(
   const form = new FormData();
   if (options.folderId) form.append("folderId", options.folderId);
   if (options.onConflict) form.append("onConflict", options.onConflict);
-  form.append("files", file);
+  // Name the part explicitly: files picked from a folder would otherwise be sent
+  // with their folder path as the filename, which the server rejects.
+  form.append("files", file, file.name);
   const response = await api.upload<{ ok: true; files: T[] }>("/files/upload", form);
   const uploaded = response.files[0];
   if (!uploaded) throw new Error("The upload completed without a Files record.");
