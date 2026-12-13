@@ -2,15 +2,23 @@
   "schemaVersion": 1,
   "channel": "stable",
   "latest": {
-    "version": "0.1.320",
-    "tag": "v0.1.320",
-    "releasedAt": "2026-12-13T10:21:00Z",
-    "releaseNotesUrl": "https://github.com/soulinkfoundation/me3-core/releases/tag/v0.1.320",
+    "version": "0.1.321",
+    "tag": "v0.1.321",
+    "releasedAt": "2026-12-13T14:53:00Z",
+    "releaseNotesUrl": "https://github.com/soulinkfoundation/me3-core/releases/tag/v0.1.321",
     "migrationRequired": false,
     "breaking": false,
     "minimumSupportedVersion": "0.1.0"
   },
   "releases": [
+    {
+      "version": "0.1.321",
+      "tag": "v0.1.321",
+      "releasedAt": "2026-12-13T14:53:00Z",
+      "releaseNotesUrl": "https://github.com/soulinkfoundation/me3-core/releases/tag/v0.1.321",
+      "migrationRequired": false,
+      "breaking": false
+    },
     {
       "version": "0.1.320",
       "tag": "v0.1.320",
