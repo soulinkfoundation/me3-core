@@ -23,6 +23,7 @@ import { writtenGratitude } from "../utils/gratitude";
 import JournalNoteMoveMenu from "../components/journal/JournalNoteMoveMenu.vue";
 import JournalNotesTree from "../components/journal/JournalNotesTree.vue";
 import NewProjectDialog, { type CreatedProject } from "../components/tasks/NewProjectDialog.vue";
+import NotesFolderImportDialog from "../components/journal/NotesFolderImportDialog.vue";
 import type { NoteFolder, NotePlacement } from "../utils/journalNotes";
 import { homeTodayTasks, plainPreview, type HomeTask } from "../utils/homeSummary";
 import { useTodayPlan } from "../composables/useTodayPlan";
@@ -129,6 +130,7 @@ const archiveLoaded = ref(false);
 const libraryTab = ref<"daily" | "articles">("articles");
 const notesQuery = ref("");
 const notesTree = ref<{ collapseAll: () => void; allCollapsed: boolean } | null>(null);
+const folderImport = ref<{ pick: () => void } | null>(null);
 
 // The library's width follows a drag on its edge and is remembered per browser.
 const LIBRARY_WIDTH_KEY = "me3.journal.library.width";
@@ -1023,6 +1025,11 @@ function updateKeyboardInset() {
   keyboardInset.value = viewport ? Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop)) : 0;
 }
 
+async function reloadNotesAndProjects() {
+  projects.value = [];
+  await loadArticles();
+}
+
 async function loadArticles() {
   try {
     const [response, folderResponse] = await Promise.all([
@@ -1286,6 +1293,9 @@ onBeforeUnmount(() => {
             <template v-if="libraryTab === 'articles'">
               <button type="button" class="journal__libicon" aria-label="New folder" title="New folder" @click="createFolder(null)">
                 <UiIcon name="FolderPlus" :size="16" aria-hidden="true" />
+              </button>
+              <button type="button" class="journal__libicon" aria-label="Import folder" title="Import folder" @click="folderImport?.pick()">
+                <UiIcon name="Upload" :size="16" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -1652,6 +1662,7 @@ onBeforeUnmount(() => {
     </div>
 
     <NewProjectDialog :open="newProjectOpen" @close="newProjectOpen = false" @created="projectCreated" />
+    <NotesFolderImportDialog ref="folderImport" @imported="reloadNotesAndProjects" />
   </main>
 </template>
 
