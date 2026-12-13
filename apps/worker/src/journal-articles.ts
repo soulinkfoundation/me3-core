@@ -95,20 +95,22 @@ export function journalArticlePreview(body: string, format: ArticleRow["body_for
 
 const listLimit = (limit?: number) => Number.isInteger(limit) && limit! >= 1 && limit! <= 200 ? limit! : 200;
 
-export async function listJournalArticles(env: Env, ownerId: string, projectId?: string, limit?: number) {
+const listOffset = (offset?: number) => Number.isInteger(offset) && offset! > 0 ? offset! : 0;
+
+export async function listJournalArticles(env: Env, ownerId: string, projectId?: string, limit?: number, offset?: number) {
   const rows = await env.DB.prepare(
-    `SELECT ${fields} FROM journal_articles WHERE user_id = ?${projectId ? " AND project_id = ?" : ""} ORDER BY updated_at DESC, id DESC LIMIT ${listLimit(limit)}`,
+    `SELECT ${fields} FROM journal_articles WHERE user_id = ?${projectId ? " AND project_id = ?" : ""} ORDER BY updated_at DESC, id DESC LIMIT ${listLimit(limit)} OFFSET ${listOffset(offset)}`,
   ).bind(...(projectId ? [ownerId, projectId] : [ownerId])).all<ArticleRow>();
   return { articles: (rows.results || []).map(serialize) };
 }
 
 // One-line rows for Home's Notes card and the mobile widgets (me3-qvyt): no bodies.
-export async function listJournalArticlePreviews(env: Env, ownerId: string, projectId?: string, limit?: number) {
+export async function listJournalArticlePreviews(env: Env, ownerId: string, projectId?: string, limit?: number, offset?: number) {
   // The first line never needs the whole note; bodies can run to 1 MB each.
   const rows = await env.DB.prepare(
     `SELECT a.id, a.title, substr(a.body, 1, 4000) AS body, a.body_format, a.revision, a.project_id, a.folder_id, a.created_at, a.updated_at,
       (SELECT name FROM mission_projects WHERE id = a.project_id AND user_id = a.user_id) AS project_name
-     FROM journal_articles a WHERE a.user_id = ?${projectId ? " AND a.project_id = ?" : ""} ORDER BY a.updated_at DESC, a.id DESC LIMIT ${listLimit(limit)}`,
+     FROM journal_articles a WHERE a.user_id = ?${projectId ? " AND a.project_id = ?" : ""} ORDER BY a.updated_at DESC, a.id DESC LIMIT ${listLimit(limit)} OFFSET ${listOffset(offset)}`,
   ).bind(...(projectId ? [ownerId, projectId] : [ownerId])).all<ArticleRow & { project_name: string | null }>();
   return { articles: (rows.results || []).map((row) => {
     const { body, bodyFormat, ...rest } = serialize(row);

@@ -23,6 +23,7 @@ import { writtenGratitude } from "../utils/gratitude";
 import JournalNoteMoveMenu from "../components/journal/JournalNoteMoveMenu.vue";
 import JournalNotesTree from "../components/journal/JournalNotesTree.vue";
 import NewProjectDialog, { type CreatedProject } from "../components/tasks/NewProjectDialog.vue";
+import { fetchAllJournalArticles } from "../utils/journalNotesList";
 import NotesFolderImportDialog from "../components/journal/NotesFolderImportDialog.vue";
 import type { NoteFolder, NotePlacement } from "../utils/journalNotes";
 import { homeTodayTasks, plainPreview, type HomeTask } from "../utils/homeSummary";
@@ -1033,12 +1034,12 @@ async function reloadNotesAndProjects() {
 async function loadArticles() {
   try {
     const [response, folderResponse] = await Promise.all([
-      api.get<{ articles: Article[] }>("/journal/articles"),
+      fetchAllJournalArticles<Article>(),
       api.get<{ folders: NoteFolder[] }>("/journal/folders"),
       // Notes still list without projects when Projects is turned off.
       loadProjects().catch(() => undefined),
     ]);
-    articles.value = response.articles || [];
+    articles.value = response;
     folders.value = folderResponse.folders || [];
   } catch (cause) { error.value = cause instanceof Error ? cause.message : "Could not load notes."; }
 }

@@ -1,5 +1,6 @@
 import { ApiError, api } from "../api";
 import { uploadDriveFiles } from "./drive-upload";
+import { fetchAllJournalArticles } from "./journalNotesList";
 
 // Imports a folder picked in the browser (an Obsidian vault or any folder of Markdown).
 // A folder with top-level "Notes" and "Files" folders is read as laid out for ME3:
@@ -141,7 +142,7 @@ export async function runFolderImport(
   const [projectList, folderList, noteList, driveList] = await Promise.all([
     plan.projects.length ? api.get<{ projects: Project[] }>("/mission-control/projects").then((r) => r.projects || []) : Promise.resolve([] as Project[]),
     plan.notes.length ? api.get<{ folders: NoteFolder[] }>("/journal/folders").then((r) => r.folders || []) : Promise.resolve([] as NoteFolder[]),
-    plan.notes.length ? api.get<{ articles: NoteSummary[] }>("/journal/articles").then((r) => r.articles || []) : Promise.resolve([] as NoteSummary[]),
+    plan.notes.length ? fetchAllJournalArticles<NoteSummary>("preview=1") : Promise.resolve([] as NoteSummary[]),
     plan.files.length ? api.get<{ folders: DriveFolder[] }>("/files/folders").then((r) => r.folders || []) : Promise.resolve([] as DriveFolder[]),
   ]);
 

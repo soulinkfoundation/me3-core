@@ -25,7 +25,9 @@ export function registerJournalRoutes(app: AppHono, deps: OwnerRouteDeps) {
     try {
       const projectId = c.req.query("projectId") || undefined;
       const limit = Number(c.req.query("limit")) || undefined;
-      return c.json(await (c.req.query("preview") === "1" ? listJournalArticlePreviews : listJournalArticles)(c.env, ownerId, projectId, limit));
+      // offset pages past the 200-row cap, so the Notes tree can load every note.
+      const offset = Number(c.req.query("offset")) || undefined;
+      return c.json(await (c.req.query("preview") === "1" ? listJournalArticlePreviews : listJournalArticles)(c.env, ownerId, projectId, limit, offset));
     }
     catch (error) { return journalErrorResponse(c, error); }
   });
