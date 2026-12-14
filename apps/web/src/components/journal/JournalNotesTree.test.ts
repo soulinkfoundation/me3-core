@@ -85,6 +85,25 @@ describe("JournalNotesTree drag and drop", () => {
   });
 });
 
+describe("JournalNotesTree folder drag and drop", () => {
+  it("moves a dragged folder onto another project, but not onto its own project or a folder", async () => {
+    const wrapper = mountTree();
+    const transfer = dataTransfer();
+    await head(wrapper, "Drafts").trigger("dragstart", { dataTransfer: transfer });
+    await head(wrapper, "Book").trigger("dragover", { dataTransfer: transfer });
+    expect(head(wrapper, "Book").classes()).not.toContain("is-drop-target");
+    await head(wrapper, "Book").trigger("drop", { dataTransfer: transfer });
+    expect(wrapper.emitted("move-folder")).toBeUndefined();
+
+    await head(wrapper, "Drafts").trigger("dragstart", { dataTransfer: transfer });
+    await head(wrapper, "No project").trigger("dragover", { dataTransfer: transfer });
+    expect(head(wrapper, "No project").classes()).toContain("is-drop-target");
+    await head(wrapper, "No project").trigger("drop", { dataTransfer: transfer });
+    expect(wrapper.emitted("move-folder")).toEqual([[{ id: "f1", name: "Drafts", projectId: "p1" }, null]]);
+    expect(wrapper.emitted("move")).toBeUndefined();
+  });
+});
+
 describe("JournalNotesTree folders and search", () => {
   afterEach(() => window.localStorage.clear());
 

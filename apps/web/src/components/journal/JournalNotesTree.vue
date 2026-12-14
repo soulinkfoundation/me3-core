@@ -20,6 +20,7 @@ const emit = defineEmits<{
   open: [id: string];
   delete: [note: T];
   move: [note: T, placement: NotePlacement];
+  "move-folder": [folder: NoteFolder, projectId: string | null];
   "new-note": [placement: NotePlacement];
   "new-folder": [projectId: string | null];
   "new-project": [note: T];
@@ -171,11 +172,14 @@ function newFolder(projectId: string | null) {
   emit("new-folder", projectId);
 }
 
-// Drag a note onto a project or folder header to file it there. Mouse only: touch keeps "Move to…".
+// Drag a note onto a project or folder header to file it there, or a folder onto a project
+// header to move it with all its notes. Mouse only: touch keeps "Move to…".
 // A private type keeps the editor and other drop zones from treating the drag as text.
 const DRAG_TYPE = "application/x-me3-journal-note";
+const FOLDER_DRAG_TYPE = "application/x-me3-journal-folder";
 const OPEN_DELAY_MS = 600;
 const dragging = shallowRef<{ note: T; placement: NotePlacement } | null>(null);
+const draggingFolder = shallowRef<NoteFolder | null>(null);
 const dropKey = ref<string | null>(null);
 let openTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -192,25 +196,36 @@ function onNoteDragStart(event: DragEvent, note: T, placement: NotePlacement) {
   dragging.value = { note, placement };
 }
 
+function onFolderDragStart(event: DragEvent, folder: NoteFolder) {
+  if (!event.dataTransfer) return;
+  closeMenu();
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData(FOLDER_DRAG_TYPE, folder.id);
+  draggingFolder.value = folder;
+}
+
 function onDragEnd() {
   dragging.value = null;
+  draggingFolder.value = null;
   dropKey.value = null;
   clearOpenTimer();
 }
 
+// A folder can only land on a project header (folders sit one level deep), and not its own.
 function canDrop(placement: NotePlacement) {
+  if (draggingFolder.value) return placement.folderId === null && (draggingFolder.value.projectId ?? null) !== (placement.projectId ?? null);
   return dragging.value !== null && !samePlacement(dragging.value.placement, placement);
 }
 
 // Hovering a closed project or folder opens it after a moment, so notes can reach folders inside.
 function onDragOver(event: DragEvent, key: string, placement: NotePlacement, closed: boolean) {
-  if (!dragging.value) return;
+  if (!dragging.value && !draggingFolder.value) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = canDrop(placement) ? "move" : "none";
   if (dropKey.value === key) return;
   dropKey.value = key;
   clearOpenTimer();
-  if (closed) openTimer = setTimeout(() => toggle(key, true), OPEN_DELAY_MS);
+  if (closed && dragging.value) openTimer = setTimeout(() => toggle(key, true), OPEN_DELAY_MS);
 }
 
 function onDragLeave(event: DragEvent, key: string) {
@@ -224,7 +239,14 @@ function onDragLeave(event: DragEvent, key: string) {
 
 function onDrop(event: DragEvent, placement: NotePlacement) {
   const drag = dragging.value;
+  const folder = draggingFolder.value;
+  const allowed = canDrop(placement);
   onDragEnd();
+  if (folder) {
+    event.preventDefault();
+    if (allowed) emit("move-folder", folder, placement.projectId ?? null);
+    return;
+  }
   if (!drag) return;
   event.preventDefault();
   if (!samePlacement(drag.placement, placement)) emit("move", drag.note, placement);
@@ -266,8 +288,11 @@ onBeforeUnmount(() => {
       <div
         v-else-if="item.kind === 'folder'"
         class="notes-tree__head notes-tree__head--folder"
-        :class="{ 'is-drop-target': dropKey === item.key && canDrop({ projectId: item.projectId, folderId: item.folder.id }) }"
+        :class="{ 'is-drop-target': dropKey === item.key && canDrop({ projectId: item.projectId, folderId: item.folder.id }), 'is-dragging': draggingFolder?.id === item.folder.id }"
         :style="{ '--depth': item.depth }"
+        draggable="true"
+        @dragstart="onFolderDragStart($event, item.folder)"
+        @dragend="onDragEnd"
         @dragover="onDragOver($event, item.key, { projectId: item.projectId, folderId: item.folder.id }, !item.open)"
         @dragleave="onDragLeave($event, item.key)"
         @drop="onDrop($event, { projectId: item.projectId, folderId: item.folder.id })"
@@ -379,7 +404,8 @@ onBeforeUnmount(() => {
   color: var(--ui-accent);
 }
 
-.notes-tree__row.is-dragging {
+.notes-tree__row.is-dragging,
+.notes-tree__head.is-dragging {
   opacity: 0.45;
 }
 

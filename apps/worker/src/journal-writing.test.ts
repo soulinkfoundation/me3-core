@@ -16,7 +16,11 @@ function fixture() {
   db.exec(readFileSync(new URL("../migrations/0094_journal_folders.sql", import.meta.url), "utf8"));
   db.exec("CREATE TABLE mission_projects (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, name TEXT)");
   db.exec("INSERT INTO mission_projects (id, user_id, name) VALUES ('project_launch', 'alice', 'ME3 launch'), ('project_bob', 'bob', 'Bob')");
-  const env = { DB: { prepare: (sql: string) => ({ bind: (...values: unknown[]) => ({
+  const env = { DB: { batch: async (statements: Array<{ run: () => Promise<unknown> }>) => {
+    const results = [];
+    for (const statement of statements) results.push(await statement.run());
+    return results;
+  }, prepare: (sql: string) => ({ bind: (...values: unknown[]) => ({
     first: async () => db.prepare(sql).get(...values as (string | number | null)[]) || null,
     all: async () => ({ results: db.prepare(sql).all(...values as (string | number | null)[]) }),
     run: async () => ({ meta: { changes: Number(db.prepare(sql).run(...values as (string | number | null)[]).changes) } }),
@@ -125,6 +129,21 @@ describe("journal articles", () => {
     const after = (await getJournalArticle(env, "alice", note.id)).article;
     expect(after).toMatchObject({ projectId: "project_launch", folderId: null, revision: filed.revision });
     expect((await listJournalFolders(env, "alice")).folders.map((folder) => folder.name)).toEqual(["Essays"]);
+  });
+
+  it("moves a folder and its notes to another project without touching the notes' content", async () => {
+    const { db, env } = fixture();
+    db.exec("INSERT INTO mission_projects (id, user_id) VALUES ('project_garden', 'alice')");
+    const folder = (await createJournalFolder(env, "alice", { name: "Essays", projectId: "project_launch" })).folder;
+    const note = (await createJournalArticle(env, "alice", { body: "<p>x</p>", folderId: folder.id })).article;
+    const moved = (await renameJournalFolder(env, "alice", folder.id, { projectId: "project_garden" })).folder;
+    expect(moved).toMatchObject({ id: folder.id, name: "Essays", projectId: "project_garden" });
+    const after = (await getJournalArticle(env, "alice", note.id)).article;
+    expect(after).toMatchObject({ projectId: "project_garden", folderId: folder.id, revision: note.revision, body: "<p>x</p>" });
+    expect((await renameJournalFolder(env, "alice", folder.id, { projectId: null })).folder.projectId).toBeNull();
+    expect((await getJournalArticle(env, "alice", note.id)).article.projectId).toBeNull();
+    await expect(renameJournalFolder(env, "alice", folder.id, { projectId: "project_bob" })).rejects.toThrow("Project not found");
+    await expect(renameJournalFolder(env, "bob", folder.id, { projectId: null })).rejects.toThrow("Folder not found");
   });
 
   it("reads a folder whose project was deleted as a No project folder", async () => {

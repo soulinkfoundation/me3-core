@@ -1138,6 +1138,17 @@ async function createFolder(projectId: string | null) {
   } catch (cause) { error.value = cause instanceof Error ? cause.message : "Could not create folder."; }
 }
 
+// Dragging a folder onto a project moves it there with all its notes.
+async function moveFolder(folder: NoteFolder, projectId: string | null) {
+  await flushPendingSave();
+  try {
+    const response = await api.patch<{ folder: NoteFolder }>(`/journal/folders/${encodeURIComponent(folder.id)}`, { projectId });
+    folders.value = folders.value.map((item) => (item.id === folder.id ? response.folder : item));
+    articles.value = articles.value.map((item) => (item.folderId === folder.id ? { ...item, projectId } : item));
+    if (currentArticle.value?.folderId === folder.id) currentArticle.value = { ...currentArticle.value, projectId };
+  } catch (cause) { error.value = cause instanceof Error ? cause.message : "Could not move folder."; }
+}
+
 async function renameFolder(folder: NoteFolder) {
   const name = window.prompt("Rename folder", folder.name)?.trim();
   if (!name || name === folder.name) return;
@@ -1385,6 +1396,7 @@ onBeforeUnmount(() => {
             @new-folder="createFolder"
             @new-project="openNewProject"
             @rename-folder="renameFolder"
+            @move-folder="moveFolder"
             @delete-folder="deleteFolder"
           />
           <p v-if="articles.length === 0" class="journal__empty">No notes yet.</p>

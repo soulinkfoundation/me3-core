@@ -1,5 +1,5 @@
 import { JOURNAL_PLUGIN_ID, saveJournalDayForAgent } from "@me3-core/plugin-journal";
-import { createJournalFolder, deleteJournalFolder, listJournalFolders, renameJournalFolder } from "../journal-folders";
+import { createJournalFolder, deleteJournalFolder, listJournalFolders, updateJournalFolder } from "../journal-folders";
 import { createJournalArticle, deleteJournalArticle, getJournalArticle, listJournalArticlePreviews, listJournalArticles, updateJournalArticle } from "../journal-articles";
 import {
   JournalConflictError,
@@ -108,7 +108,7 @@ export function registerJournalRoutes(app: AppHono, deps: OwnerRouteDeps) {
     if (!ownerId) return deps.unauthorized(c);
     const blocked = await requireJournalPlugin(c);
     if (blocked) return blocked;
-    try { return c.json(await renameJournalFolder(c.env, ownerId, c.req.param("id"), await c.req.json().catch(() => ({})))); }
+    try { return c.json(await updateJournalFolder(c.env, ownerId, c.req.param("id"), await c.req.json().catch(() => ({})))); }
     catch (error) { return journalErrorResponse(c, error); }
   });
 

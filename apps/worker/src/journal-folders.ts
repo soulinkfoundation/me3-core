@@ -80,14 +80,37 @@ export async function createJournalFolder(env: Env, ownerId: string, input: unkn
   return getJournalFolder(env, ownerId, id);
 }
 
-export async function renameJournalFolder(env: Env, ownerId: string, id: string, input: unknown) {
+// Renames a folder and/or moves it, with all its notes, to another project (null: No project).
+export async function updateJournalFolder(env: Env, ownerId: string, id: string, input: unknown) {
   const value = (input && typeof input === "object" && !Array.isArray(input) ? input : {}) as Record<string, unknown>;
-  const name = parseName(value.name);
+  const renaming = value.name !== undefined;
+  const moving = Object.prototype.hasOwnProperty.call(value, "projectId");
+  if (!renaming && !moving) throw new JournalInputError("Folder name or project is required");
+  const name = renaming ? parseName(value.name) : null;
+  if (moving && value.projectId !== null && (typeof value.projectId !== "string" || !value.projectId.trim())) {
+    throw new JournalInputError("Project id is invalid");
+  }
+  const projectId = moving && typeof value.projectId === "string" ? value.projectId.trim() : null;
   await getJournalFolder(env, ownerId, id);
-  await env.DB.prepare(`UPDATE journal_folders SET name = ?, updated_at = ? WHERE user_id = ? AND id = ?`)
-    .bind(name, new Date().toISOString(), ownerId, id).run();
+  if (moving) await requireOwnedProject(env, ownerId, projectId);
+  const now = new Date().toISOString();
+  const statements = [];
+  if (renaming) {
+    statements.push(env.DB.prepare(`UPDATE journal_folders SET name = ?, updated_at = ? WHERE user_id = ? AND id = ?`)
+      .bind(name, now, ownerId, id));
+  }
+  if (moving) {
+    statements.push(env.DB.prepare(`UPDATE journal_folders SET project_id = ?, updated_at = ? WHERE user_id = ? AND id = ?`)
+      .bind(projectId, now, ownerId, id));
+    // Notes follow their folder; their content and revision are unchanged.
+    statements.push(env.DB.prepare(`UPDATE journal_articles SET project_id = ? WHERE user_id = ? AND folder_id = ?`)
+      .bind(projectId, ownerId, id));
+  }
+  await env.DB.batch(statements);
   return getJournalFolder(env, ownerId, id);
 }
+
+export const renameJournalFolder = updateJournalFolder;
 
 // Deleting a folder never deletes notes: they stay loose in the same project.
 export async function deleteJournalFolder(env: Env, ownerId: string, id: string) {
