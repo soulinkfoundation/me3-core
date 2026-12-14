@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
+import Button from "../Button.vue";
 import { useAppToast } from "../../composables/useAppToast";
 import { useMessagingStore } from "../../stores/messaging";
 
@@ -80,28 +81,28 @@ async function remove() {
         <span class="phone-number__title">Phone number</span>
         <span v-if="messaging.phone" class="phone-number__value">{{ masked }}</span>
       </div>
-      <button v-if="messaging.phone" type="button" class="button secondary" :disabled="busy" @click="remove">Remove</button>
-      <button v-else-if="step === 'idle'" type="button" class="button secondary" @click="open">Add</button>
+      <Button v-if="messaging.phone" type="button" color="outline" size="small" :disabled="busy" @click="remove">Remove</Button>
+      <Button v-else-if="step === 'idle'" type="button" color="outline" size="small" @click="open">Add</Button>
     </div>
 
     <form v-if="!messaging.phone && step === 'number'" class="phone-number__form" @submit.prevent="sendCode">
       <label class="phone-number__label" for="phone-number-input">So friends who have your number find you on ME3.</label>
-      <input id="phone-number-input" v-model="typed" class="input" type="tel" autocomplete="tel" placeholder="+44 7700 900000" required>
+      <input id="phone-number-input" v-model="typed" class="phone-number__input" type="tel" autocomplete="tel" placeholder="+44 7700 900000" required>
       <p v-if="error" class="phone-number__error" role="alert">{{ error }}</p>
       <div class="phone-number__actions">
-        <button type="submit" class="button primary" :disabled="busy || typed.trim().length < 5">Text me a code</button>
-        <button type="button" class="button secondary" :disabled="busy" @click="step = 'idle'">Cancel</button>
+        <Button type="submit" color="primary" size="small" :disabled="busy || typed.trim().length < 5">Text me a code</Button>
+        <Button type="button" color="outline" size="small" :disabled="busy" @click="step = 'idle'">Cancel</Button>
       </div>
     </form>
 
     <form v-else-if="!messaging.phone && step === 'code'" class="phone-number__form" @submit.prevent="confirm">
       <label class="phone-number__label" for="phone-code-input">Enter the code we texted to {{ sentTo }}</label>
-      <input id="phone-code-input" v-model="code" class="input" inputmode="numeric" autocomplete="one-time-code" pattern="\d{4,10}" required>
+      <input id="phone-code-input" v-model="code" class="phone-number__input" inputmode="numeric" autocomplete="one-time-code" pattern="\d{4,10}" required>
       <p v-if="error" class="phone-number__error" role="alert">{{ error }}</p>
       <div class="phone-number__actions">
-        <button type="submit" class="button primary" :disabled="busy || code.trim().length < 4">Confirm</button>
-        <button type="button" class="button secondary" :disabled="busy" @click="sendCode">Send again</button>
-        <button type="button" class="button secondary" :disabled="busy" @click="step = 'idle'">Cancel</button>
+        <Button type="submit" color="primary" size="small" :disabled="busy || code.trim().length < 4">Confirm</Button>
+        <Button type="button" color="outline" size="small" :disabled="busy" @click="sendCode">Send again</Button>
+        <Button type="button" color="outline" size="small" :disabled="busy" @click="step = 'idle'">Cancel</Button>
       </div>
     </form>
   </div>
@@ -116,6 +117,7 @@ async function remove() {
 .phone-number__value { color: var(--ui-text-muted); font-size: 13px; }
 .phone-number__form { display: grid; gap: 8px; }
 .phone-number__label { color: var(--ui-text-muted); font-size: 13px; }
+.phone-number__input { box-sizing: border-box; width: 100%; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-bg); color: var(--color-text); font: inherit; }
 .phone-number__error { margin: 0; color: var(--ui-danger); font-size: 13px; }
 .phone-number__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 </style>
