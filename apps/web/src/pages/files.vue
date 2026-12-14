@@ -11,6 +11,7 @@ import UiIcon from "../components/UiIcon.vue";
 import { useAppToast } from "../composables/useAppToast";
 import {
   uploadDriveFiles,
+  uploadNameClashes,
   type DriveUploadProgress,
 } from "../utils/drive-upload";
 import type { UiIconName } from "../utils/icons";
@@ -131,6 +132,10 @@ const loading = ref(true);
 const itemsLoading = ref(false);
 const uploadBusy = ref(false);
 const uploadProgress = ref<DriveUploadProgress | null>(null);
+// Files waiting on the owner's choice because their names are already in the folder.
+const uploadConflict = ref<{ files: File[]; names: string[] } | null>(null);
+// A doc just made here, which the preview opens straight in its editor.
+const editFileId = ref<string | null>(null);
 const actionBusy = ref(false);
 const dropActive = ref(false);
 const error = ref("");
@@ -886,14 +891,33 @@ async function handleUploadInput(event: Event) {
   input.value = "";
 }
 
-async function uploadFileList(list: FileList | File[] | null | undefined) {
+/** Names in the open folder, asked fresh: the list on screen may be a search or out of date. */
+async function namesInCurrentFolder(): Promise<string[]> {
+  const query = currentFolderId.value ? `?folderId=${encodeURIComponent(currentFolderId.value)}` : "";
+  const response = await api.get<{ files: DriveFile[] }>(`/files/items${query}`);
+  return (response.files || []).map((file) => file.filename);
+}
+
+async function uploadFileList(
+  list: FileList | File[] | null | undefined,
+  onConflict?: "rename" | "replace",
+) {
   const filesToUpload = Array.from(list || []);
   if (filesToUpload.length === 0 || uploadBusy.value) return;
+  if (!onConflict) {
+    // A name that is already here is the owner's call: replace it or keep both.
+    const clashes = uploadNameClashes(filesToUpload, await namesInCurrentFolder().catch(() => []));
+    if (clashes.length > 0) {
+      uploadConflict.value = { files: filesToUpload, names: clashes };
+      return;
+    }
+  }
   uploadBusy.value = true;
   error.value = "";
   try {
     const uploadedFiles = await uploadDriveFiles<DriveFile>(filesToUpload, {
       folderId: currentFolderId.value,
+      onConflict,
       onProgress: (progress) => {
         uploadProgress.value = progress;
       },
@@ -911,6 +935,47 @@ async function uploadFileList(list: FileList | File[] | null | undefined) {
     uploadBusy.value = false;
     uploadProgress.value = null;
   }
+}
+
+/** A new doc is an empty Markdown file in the open folder, opened straight in the editor. */
+function createDoc(filename = "Untitled doc.md", markdown = "") {
+  return createFile(async () => new File([markdown], filename, { type: "text/markdown" }), "The doc could not be made.");
+}
+
+/** A new sheet is an empty Excel workbook in the open folder, opened straight in the editor. */
+function createSheet() {
+  return createFile(async () => {
+    const { XLSX_MIME_TYPE, emptySheetBook, sheetBookToXlsx } = await import("../utils/sheetWorkbook");
+    const bytes = await sheetBookToXlsx(emptySheetBook("Untitled sheet"));
+    return new File([bytes], "Untitled sheet.xlsx", { type: XLSX_MIME_TYPE });
+  }, "The sheet could not be made.");
+}
+
+async function createFile(make: () => Promise<File>, failure: string) {
+  if (uploadBusy.value) return;
+  uploadBusy.value = true;
+  error.value = "";
+  try {
+    const [created] = await uploadDriveFiles<DriveFile>([await make()], {
+      folderId: currentFolderId.value,
+      onConflict: "rename",
+    });
+    if (created) {
+      editFileId.value = created.id;
+      selected.value = { kind: "file", id: created.id };
+    }
+    await refreshFoldersAndItems();
+  } catch (e) {
+    error.value = apiErrorMessage(e, failure);
+  } finally {
+    uploadBusy.value = false;
+  }
+}
+
+function resolveUploadConflict(choice: "rename" | "replace" | null) {
+  const pending = uploadConflict.value;
+  uploadConflict.value = null;
+  if (pending && choice) void uploadFileList(pending.files, choice);
 }
 
 function handleDrop(event: DragEvent) {
@@ -973,7 +1038,8 @@ function itemTypeLabel(item: DriveItem): string {
 function thumbnailUrl(item: DriveItem): string | null {
   if (item.kind !== "file" || item.file.previewKind !== "image") return null;
   if (failedThumbnails.value.has(item.id)) return null;
-  return `${API_BASE}/files/${encodeURIComponent(item.id)}/thumbnail`;
+  // The etag changes with the contents, so a replaced picture is not shown from the browser's cache.
+  return `${API_BASE}/files/${encodeURIComponent(item.id)}/thumbnail?v=${encodeURIComponent(item.file.etag || "")}`;
 }
 
 function markThumbnailFailed(fileId: string) {
@@ -1268,6 +1334,34 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
                 <UiIcon name="FolderPlus" :size="15" aria-hidden="true" />
               </template>
               <span class="files-control-label">New folder</span>
+            </Button>
+            <Button
+              color="outline"
+              shape="soft"
+              size="compact"
+              type="button"
+              aria-label="New doc"
+              :disabled="uploadBusy"
+              @click="() => createDoc()"
+            >
+              <template #icon>
+                <UiIcon name="FileText" :size="15" aria-hidden="true" />
+              </template>
+              <span class="files-control-label">New doc</span>
+            </Button>
+            <Button
+              color="outline"
+              shape="soft"
+              size="compact"
+              type="button"
+              aria-label="New sheet"
+              :disabled="uploadBusy"
+              @click="() => createSheet()"
+            >
+              <template #icon>
+                <UiIcon name="LayoutGrid" :size="15" aria-hidden="true" />
+              </template>
+              <span class="files-control-label">New sheet</span>
             </Button>
             <button
               type="button"
@@ -1584,7 +1678,10 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
           @close="closePreview"
           @rename="() => openRenameDialog()"
           @delete="() => openDeleteDialog()"
+          :edit-file-id="editFileId"
           @saved="replaceFile"
+          @convert="(doc) => createDoc(doc.filename, doc.markdown)"
+          @edit-opened="editFileId = null"
         />
         <aside v-else-if="!trashOpen" class="files-preview" aria-label="Selected file details">
           <div v-if="selectedFolder" class="files-preview__empty">
@@ -1684,6 +1781,54 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
           </Button>
         </footer>
       </form>
+    </div>
+
+    <div
+      v-if="uploadConflict"
+      class="files-dialog-backdrop"
+      role="presentation"
+      @click.self="resolveUploadConflict(null)"
+    >
+      <div
+        class="files-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="A file with this name is already here"
+        @keydown.esc.prevent="resolveUploadConflict(null)"
+      >
+        <header class="files-dialog__header">
+          <h2>
+            {{
+              uploadConflict.names.length === 1
+                ? `${uploadConflict.names[0]} is already here`
+                : `${uploadConflict.names.length} of these files are already here`
+            }}
+          </h2>
+          <button
+            type="button"
+            class="files-icon-button"
+            aria-label="Close dialog"
+            @click="resolveUploadConflict(null)"
+          >
+            <UiIcon name="X" :size="16" aria-hidden="true" />
+          </button>
+        </header>
+        <p class="files-dialog__copy">
+          Replace keeps the old {{ uploadConflict.names.length === 1 ? "file" : "files" }} as an earlier
+          version you can restore. Keep both adds the upload under a new name.
+        </p>
+        <footer class="files-dialog__actions">
+          <Button color="ghost" shape="soft" size="compact" type="button" @click="resolveUploadConflict(null)">
+            Cancel
+          </Button>
+          <Button color="outline" shape="soft" size="compact" type="button" @click="resolveUploadConflict('rename')">
+            Keep both
+          </Button>
+          <Button color="primary" shape="soft" size="compact" type="button" @click="resolveUploadConflict('replace')">
+            Replace
+          </Button>
+        </footer>
+      </div>
     </div>
   </main>
 </template>

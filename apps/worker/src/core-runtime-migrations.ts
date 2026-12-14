@@ -1115,6 +1115,33 @@ const runtimeMigrations: RuntimeMigration[] = [
       ).run();
     },
   },
+  // Files version history: what a save, re-upload or restore replaced stays as a version.
+  {
+    id: "0116_drive_file_versions",
+    checksum: "2026-12-14-drive-file-versions-v1",
+    async apply(db) {
+      if (!(await tableExists(db, "drive_files"))) return;
+      await db.prepare(
+        `CREATE TABLE IF NOT EXISTS drive_file_versions (
+           id TEXT PRIMARY KEY,
+           file_id TEXT NOT NULL,
+           owner_id TEXT NOT NULL DEFAULT 'owner',
+           storage_key TEXT NOT NULL,
+           size INTEGER NOT NULL DEFAULT 0,
+           etag TEXT,
+           sha256 TEXT,
+           mime_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+           saved_at TEXT NOT NULL,
+           edit_session TEXT,
+           created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+         )`,
+      ).run();
+      await db.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_drive_file_versions_file
+         ON drive_file_versions(owner_id, file_id, saved_at DESC)`,
+      ).run();
+    },
+  },
 ];
 
 // Keyed by database, not module-wide: a shared runtime serves many owners' databases from one isolate.

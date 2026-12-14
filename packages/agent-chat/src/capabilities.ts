@@ -2796,7 +2796,7 @@ export const CORE_CHAT_CAPABILITIES = [
     pluginId: null,
     ownerFacingLabel: "Read a file",
     summary:
-      "Read the text of one of the owner's files, by stable file ID from core_files_search. Only text, Markdown and CSV files can be read; PDFs, Word documents, spreadsheets, images and other files cannot be read yet, so say so plainly rather than guessing what they contain. Long files are cut at maxChars and marked truncated.",
+      "Read the text of one of the owner's files, by stable file ID from core_files_search. Text, Markdown and CSV files are read as they are. An Excel workbook (.xlsx) is read as its tabs, one line a row, each filled cell with its name, value and formula. PDFs, Word documents, older spreadsheet formats, images and other files cannot be read yet, so say so plainly rather than guessing what they contain. Long files are cut at maxChars and marked truncated.",
     category: "content",
     handler: { surface: "chat", route: "core.files.read" },
     sideEffect: "read_private",
@@ -2817,6 +2817,38 @@ export const CORE_CHAT_CAPABILITIES = [
       negative: ["Rename this file."],
     },
     chat: { intentKind: "read_action", sideEffectLevel: "read" },
+  }),
+  defineCoreChatCapability({
+    id: "core.files.edit_cells",
+    owner: "core",
+    pluginId: null,
+    ownerFacingLabel: "Change cells in a sheet",
+    summary:
+      "Change single cells in one of the owner's Excel workbooks (.xlsx), by stable file ID from core_files_search. Read the workbook with core_files_read first so the tab names and cell names are right. Each change names a cell such as B7 and gives a value (text, a number, true or false, or null to empty it) or a formula. The file before the change is kept in its earlier versions, where the owner can restore it. Formula results are worked out again when the workbook is next opened, so do not quote a formula's result straight after a change. It cannot add or remove tabs, rows or columns, or change formatting.",
+    category: "content",
+    handler: { surface: "chat", route: "core.files.edit_cells" },
+    sideEffect: "write_internal_active",
+    approvalMode: "none",
+    requiresSetup: [],
+    inputSchema: {
+      type: "object",
+      required: ["fileId", "cells"],
+      properties: {
+        fileId: { type: "string", description: "Stable file ID copied exactly from core_files_search. Never guess an ID from a file name." },
+        cells: {
+          type: "array",
+          description: "The cells to change, at most 500, one entry a cell as \"B7 = 950\". Name another tab as \"Costs!B7 = 950\"; without one it is the first tab. After the equals sign: a number, text, TRUE or FALSE, a formula starting with = (\"B8 = =SUM(B2:B7)\"), or nothing to empty the cell. Start text with ' to keep digits as text (\"A2 = '007\").",
+          items: { type: "string" },
+        },
+      },
+      additionalProperties: false,
+    },
+    auditEventKind: "core_files_cells_changed",
+    examples: {
+      positive: ["Set the March rent to 950 in my budget sheet.", "Add a total row to the price list."],
+      negative: ["Delete the old budget."],
+    },
+    chat: { intentKind: "write_action", sideEffectLevel: "write" },
   }),
   defineCoreChatCapability({
     id: "core.contact.read",

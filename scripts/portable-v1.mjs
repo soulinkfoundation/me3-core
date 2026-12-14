@@ -137,6 +137,7 @@ export const RUNTIME_MIGRATIONS = [
   ["0113_home_settings", "2026-11-18-home-settings-v1"],
   ["0114_agent_checkout_lines", "2026-11-28-agent-checkout-lines-v1"],
   ["0115_drive_trash", "2026-12-14-drive-trash-v1"],
+  ["0116_drive_file_versions", "2026-12-14-drive-file-versions-v1"],
 ];
 
 const VERIFY_TABLES = ["core_runtime_migrations", "d1_migrations"];
@@ -265,6 +266,7 @@ const COPIED_TABLES = [
   "contacts",
   "content_bank_items",
   "core_install",
+  "drive_file_versions",
   "drive_files",
   "drive_folders",
   "email_campaign_assets",

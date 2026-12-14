@@ -23,6 +23,7 @@
     "@me3-core/web-research": "workspace:*",
     "@me3/knowledge": "workspace:*",
     "agents": "0.28.1",
+    "fflate": "^0.8.4",
     "hono": "^4.13.18",
     "ical.js": "^2.2.1",
     "me3-protocol": "^5.1.0",
@@ -32,6 +33,7 @@
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260620.1",
+    "exceljs": "^4.4.0",
     "typescript": "^5.3.3",
     "vitest": "^4.1.12",
     "wrangler": "^4.162.0"

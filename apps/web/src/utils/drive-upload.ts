@@ -27,8 +27,11 @@ type MultipartUpload = {
 
 type UploadOptions = {
   folderId: string | null;
-  /** "rename" saves "photo (2).jpg" instead of failing when the name is taken. */
-  onConflict?: "rename";
+  /**
+   * When the name is taken: "rename" saves "photo (2).jpg"; "replace" makes the upload the
+   * existing file's contents and keeps the old ones as an earlier version. Without it the upload fails.
+   */
+  onConflict?: "rename" | "replace";
   onProgress?: (progress: DriveUploadProgress) => void;
 };
 
@@ -68,6 +71,17 @@ export function driveUploadName(name: string): string {
   const dot = bare.lastIndexOf(".");
   const ext = dot > 0 && bare.length - dot <= 12 ? bare.slice(dot) : "";
   return bare.slice(0, MAX_DRIVE_FILENAME_LENGTH - ext.length - 1).trimEnd() + "…" + ext;
+}
+
+/** The upload names (as the server will store them) that a folder already holds. */
+export function uploadNameClashes(
+  files: readonly Pick<File, "name">[],
+  existingNames: readonly string[],
+): string[] {
+  const taken = new Set(existingNames.map((name) => name.toLowerCase()));
+  return files
+    .map((file) => driveUploadName(file.name))
+    .filter((name) => taken.has(name.toLowerCase()));
 }
 
 function detachedFile(file: File): File {

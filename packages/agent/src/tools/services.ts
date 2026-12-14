@@ -126,13 +126,16 @@ export interface AgentContactServices {
   read(contactId: string): Promise<{ contact: ContactRecord; [key: string]: unknown } | null>;
   save(input: Record<string, unknown>, timezone: string): Promise<{ contact: ContactRecord; created: boolean; reminderAt?: string | null }>;
 }
-/** The owner's Files for the assistant, read only. folder is the folder names joined with " / ", empty at the top level; size is in bytes. */
+/** The owner's Files for the assistant: read, and change cells in sheets. folder is the folder names joined with " / ", empty at the top level; size is in bytes. */
 export type FileRecord = { id: string; filename: string; folder: string; type: string; mimeType: string; size: number; updatedAt: string };
+export type FileCellEdit = { sheet?: string; cell: string; value?: string | number | boolean | null; formula?: string };
 export interface AgentFilesServices {
   /** Matches the file name or the text inside text files; with no query, the most recently changed files. */
   search(input: { query?: string; folder?: string; limit?: number }): Promise<{ files: FileRecord[] }>;
-  /** Only text, Markdown and CSV files have text to read; anything else is refused with a message for the owner. */
+  /** Text, Markdown and CSV files are read as they are and .xlsx workbooks cell by cell; anything else is refused with a message for the owner. */
   read(fileId: string, options: { maxChars?: number }): Promise<{ id: string; filename: string; folder: string; text: string; truncated: boolean }>;
+  /** Changes single cells of an .xlsx workbook; the file before the change is kept as an earlier version. */
+  editCells(fileId: string, cells: FileCellEdit[]): Promise<{ id: string; filename: string; changed: number }>;
 }
 export interface AgentDomainServices {
   accounts?: AgentAccountsServices;

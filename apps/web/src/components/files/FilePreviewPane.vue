@@ -3,11 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRouter } from "vue-router";
 import { API_BASE, ApiError, api } from "../../api";
 import Button from "../Button.vue";
+import FileDocEditor from "./FileDocEditor.vue";
+import FileSheetEditor from "./FileSheetEditor.vue";
+import FileVersions from "./FileVersions.vue";
 import PageLoading from "../PageLoading.vue";
 import UiIcon from "../UiIcon.vue";
 import { useAppToast } from "../../composables/useAppToast";
-import { renderAssistantMarkdown } from "../../utils/assistantMarkdown";
 import { parseCsv, serializeCsv } from "../../utils/csv";
+import { docHtmlToMarkdown, markdownTextOnlyReason, markdownToPreviewHtml } from "../../utils/markdownDoc";
 import { docxToHtml, readXlsxSheets, type XlsxSheet } from "../../utils/officeDocuments";
 import type { UiIconName } from "../../utils/icons";
 
@@ -49,6 +52,8 @@ const props = defineProps<{
   typeLabel: string;
   modified: string;
   sizeLabel: string;
+  /** A file to open straight in its editor, as a newly made doc is. */
+  editFileId?: string | null;
 }>();
 
 const emit = defineEmits<{
@@ -56,12 +61,17 @@ const emit = defineEmits<{
   rename: [];
   delete: [];
   saved: [file: PreviewFile];
+  /** A Word document's text as Markdown, to be saved beside it as a new doc. */
+  convert: [doc: { filename: string; markdown: string }];
+  editOpened: [];
 }>();
 
 // The most the editor saves; the server enforces the same limit.
 const MAX_EDIT_BYTES = 5 * 1024 * 1024;
 // Word and Excel files are read in the browser, so very large ones stay download-only.
 const MAX_OFFICE_BYTES = 30 * 1024 * 1024;
+// The most the sheet editor opens and saves; the server enforces the same limit.
+const MAX_SHEET_BYTES = 20 * 1024 * 1024;
 const PREVIEW_TABLE_ROWS = 500;
 // Past this a grid of inputs gets slow, so the file is edited as plain text instead.
 const GRID_MAX_ROWS = 2000;
@@ -88,6 +98,15 @@ const editGrid = ref<string[][] | null>(null);
 const editEtag = ref<string | null>(null);
 const dirty = ref(false);
 const showRendered = ref(false);
+// A Markdown file opens in the doc editor, which saves as you write, unless it holds
+// something that editor would lose.
+const docEditing = ref(false);
+const docText = ref("");
+const textOnlyReason = ref("");
+const docEditor = ref<{ flush: () => Promise<void> } | null>(null);
+// An .xlsx workbook opens in the sheet editor, which is saved with its Save button.
+const sheetEditing = ref(false);
+const sheetEditor = ref<{ hasUnsavedChanges: () => boolean } | null>(null);
 let requestId = 0;
 
 const extension = computed(() => {
@@ -108,8 +127,9 @@ const view = computed<View>(() => {
 const delimiter = computed(() => (extension.value === "tsv" ? "\t" : ","));
 const canEdit = computed(
   () =>
-    (view.value === "text" || view.value === "markdown" || view.value === "csv") &&
-    props.file.size <= MAX_EDIT_BYTES,
+    ((view.value === "text" || view.value === "markdown" || view.value === "csv") &&
+      props.file.size <= MAX_EDIT_BYTES) ||
+    (view.value === "xlsx" && props.file.size <= MAX_SHEET_BYTES),
 );
 const previewText = computed(() => preview.value?.text ?? "");
 const csvRows = computed(() =>
@@ -132,7 +152,7 @@ const tableNote = computed(() => {
   return `Showing the first ${Math.min(all, PREVIEW_TABLE_ROWS)} rows. Download the file to see all of it.`;
 });
 const renderedMarkdown = computed(() =>
-  renderAssistantMarkdown(editing.value ? editText.value : previewText.value),
+  markdownToPreviewHtml(editing.value ? editText.value : previewText.value),
 );
 // The document sits in a sandboxed frame with no scripts, so nothing in the file can run.
 const docFrame = computed(
@@ -152,6 +172,8 @@ watch(
   () => props.file.id,
   () => {
     editing.value = false;
+    docEditing.value = false;
+    sheetEditing.value = false;
     dirty.value = false;
     void load();
   },
@@ -234,6 +256,10 @@ async function load() {
   } finally {
     if (id === requestId) loading.value = false;
   }
+  if (id === requestId && props.editFileId === props.file.id && !editing.value) {
+    emit("editOpened");
+    void startEditing();
+  }
 }
 
 function message(cause: unknown, fallback: string): string {
@@ -241,6 +267,9 @@ function message(cause: unknown, fallback: string): string {
 }
 
 function confirmDiscard(): boolean {
+  if (sheetEditing.value) {
+    return !sheetEditor.value?.hasUnsavedChanges() || window.confirm("Close without saving your changes to this sheet?");
+  }
   if (!editing.value || !dirty.value) return true;
   return window.confirm("Discard your unsaved changes to this file?");
 }
@@ -258,8 +287,11 @@ function handleKeydown(event: KeyboardEvent) {
   }
 }
 
-function close() {
+async function close() {
   if (!confirmDiscard()) return;
+  await docEditor.value?.flush();
+  docEditing.value = false;
+  sheetEditing.value = false;
   editing.value = false;
   dirty.value = false;
   fullScreen.value = false;
@@ -268,8 +300,14 @@ function close() {
 
 async function startEditing() {
   if (!canEdit.value || editLoading.value) return;
-  editLoading.value = true;
   error.value = "";
+  if (view.value === "xlsx") {
+    sheetEditing.value = true;
+    editing.value = true;
+    fullScreen.value = true;
+    return;
+  }
+  editLoading.value = true;
   try {
     // The preview may be cut short, so the editor always loads the whole file.
     const text = await (await fetchContent()).text();
@@ -287,6 +325,9 @@ async function startEditing() {
         ]);
       }
     }
+    textOnlyReason.value = view.value === "markdown" ? markdownTextOnlyReason(text) || "" : "";
+    docText.value = text;
+    docEditing.value = view.value === "markdown" && !textOnlyReason.value;
     showRendered.value = false;
     dirty.value = false;
     editing.value = true;
@@ -378,6 +419,44 @@ async function save() {
   }
 }
 
+/** A restored version keeps the file's id, so the preview is reloaded by hand. */
+function handleRestored(file: unknown) {
+  emit("saved", file as PreviewFile);
+  void load();
+}
+
+function finishDocEditing() {
+  docEditing.value = false;
+  sheetEditing.value = false;
+  editing.value = false;
+  void load();
+}
+
+/** The doc editor hands over its Markdown, already saved, to be edited as text. */
+function editDocAsText(markdown: string, etag: string | null) {
+  editText.value = markdown;
+  editEtag.value = etag;
+  editGrid.value = null;
+  dirty.value = false;
+  showRendered.value = false;
+  docEditing.value = false;
+}
+
+/** A Word document's text becomes a doc beside it; the Word file is left as it is. */
+function convertToDoc() {
+  if (!docHtml.value) return;
+  const sure = window.confirm(
+    "Make a doc you can edit here from this Word file?\n\n" +
+      "The text, headings, lists, links and tables are copied. Comments, page layout, fonts and colours, " +
+      "pictures and merged table cells are left out.\n\nThe Word file stays as it is.",
+  );
+  if (!sure) return;
+  emit("convert", {
+    filename: `${props.file.filename.replace(/\.docx$/i, "")}.md`,
+    markdown: docHtmlToMarkdown(docHtml.value),
+  });
+}
+
 /** A Word document becomes a note, where it can be edited; the file itself is left as it is. */
 async function openAsNote() {
   if (!docHtml.value || noteBusy.value) return;
@@ -421,7 +500,8 @@ async function openAsNote() {
         <h2>{{ file.filename }}</h2>
       </div>
 
-      <div v-if="editing" class="fp__actions">
+      <div v-if="editing && (docEditing || sheetEditing)" class="fp__actions" />
+      <div v-else-if="editing" class="fp__actions">
         <span v-if="dirty" class="fp__dirty" aria-live="polite">Unsaved changes</span>
         <Button
           v-if="view === 'markdown'"
@@ -489,7 +569,23 @@ async function openAsNote() {
 
     <p v-if="error" class="fp__error" role="alert">{{ error }}</p>
 
-    <div v-if="editing" class="fp__body fp__body--edit">
+    <FileDocEditor
+      v-if="editing && docEditing"
+      ref="docEditor"
+      :file="file"
+      :text="docText"
+      @saved="(saved) => emit('saved', saved as PreviewFile)"
+      @close="finishDocEditing"
+      @edit-as-text="editDocAsText"
+    />
+    <FileSheetEditor
+      v-else-if="editing && sheetEditing"
+      ref="sheetEditor"
+      :file="file"
+      @saved="(saved) => emit('saved', saved as PreviewFile)"
+      @close="finishDocEditing"
+    />
+    <div v-else-if="editing" class="fp__body fp__body--edit">
       <div v-if="editGrid" class="fp-grid">
         <div class="fp-grid__tools">
           <Button color="outline" shape="soft" size="compact" type="button" @click="addRow">
@@ -557,11 +653,14 @@ async function openAsNote() {
           </table>
         </div>
       </div>
-      <!-- eslint-disable-next-line vue/no-v-html -- renderAssistantMarkdown escapes its input -->
+      <!-- eslint-disable-next-line vue/no-v-html -- markdownToPreviewHtml shows HTML in the file as text -->
       <div v-else-if="showRendered" class="fp-markdown" v-html="renderedMarkdown" />
       <template v-else>
         <p v-if="view === 'csv'" class="fp__note">
           This file is too large for the grid, so it opens as plain text.
+        </p>
+        <p v-else-if="view === 'markdown' && textOnlyReason" class="fp__note">
+          {{ textOnlyReason }}, which the doc editor would lose, so this file opens as text.
         </p>
         <textarea
           v-model="editText"
@@ -633,7 +732,7 @@ async function openAsNote() {
         <div v-else-if="view === 'csv' || (view === 'xlsx' && sheets.length)" class="fp__empty">
           <p>This {{ view === "csv" ? "file" : "sheet" }} is empty.</p>
         </div>
-        <!-- eslint-disable-next-line vue/no-v-html -- renderAssistantMarkdown escapes its input -->
+        <!-- eslint-disable-next-line vue/no-v-html -- markdownToPreviewHtml shows HTML in the file as text -->
         <div v-else-if="view === 'markdown'" class="fp-markdown" v-html="renderedMarkdown" />
         <template v-else-if="view === 'text'">
           <pre class="fp-text">{{ previewText }}</pre>
@@ -661,7 +760,10 @@ async function openAsNote() {
       <Button color="outline" shape="soft" size="compact" type="button" :disabled="noteBusy" @click="openAsNote">
         {{ noteBusy ? "Copying" : "Open as note" }}
       </Button>
-      <span>Copies the text into a new note you can edit. Pictures are left out.</span>
+      <Button color="outline" shape="soft" size="compact" type="button" data-action="convert" @click="convertToDoc">
+        Convert to ME3 doc
+      </Button>
+      <span>Either makes a copy of the text you can edit. The Word file stays as it is.</span>
     </div>
 
     <dl v-if="!editing" class="fp__details">
@@ -678,6 +780,13 @@ async function openAsNote() {
         <dd>{{ modified }}</dd>
       </div>
     </dl>
+    <FileVersions
+      v-if="!editing"
+      class="fp__versions"
+      :file-id="file.id"
+      :revision="file.etag"
+      @restored="handleRestored"
+    />
   </aside>
 </template>
 
@@ -936,6 +1045,35 @@ async function openAsNote() {
   color: var(--ui-text-muted, var(--color-text-muted));
 }
 
+.fp-markdown :deep(ul),
+.fp-markdown :deep(ol) {
+  padding-left: 22px;
+}
+
+.fp-markdown :deep(table) {
+  margin: 0 0 12px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.fp-markdown :deep(th),
+.fp-markdown :deep(td) {
+  padding: 5px 9px;
+  border: 1px solid var(--ui-border, var(--color-border));
+  text-align: left;
+  vertical-align: top;
+}
+
+.fp-markdown :deep(img) {
+  max-width: 100%;
+  height: auto;
+}
+
+.fp-markdown :deep(li:has(> input[type="checkbox"])) {
+  list-style: none;
+  margin-left: -18px;
+}
+
 .fp-markdown :deep(a) {
   color: var(--ui-accent, var(--color-accent));
 }
@@ -1151,7 +1289,8 @@ async function openAsNote() {
   padding: 4px 12px 14px;
 }
 
-.fp--full .fp__details {
+.fp--full .fp__details,
+.fp--full .fp__versions {
   display: none;
 }
 

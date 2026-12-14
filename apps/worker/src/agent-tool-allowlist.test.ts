@@ -1,3 +1,4 @@
+import { parseCellEdit } from "../../../packages/agent/src/tools/files";
 import { describe, expect, it } from "vitest";
 import { createDomainTools } from "../../../packages/agent/src/tools";
 import { visibleTools, withToolLoader, TOOL_LOADER_NAME } from "../../../packages/agent/src/tool-groups";
@@ -50,5 +51,22 @@ describe("lean tool groups", () => {
       // Reading Files never waits on the owner's approval.
       expect([tool?.effect, tool?.approval], name).toEqual(["read", "none"]);
     }
+    // Changing cells is undone from the file's earlier versions, so it does not wait either.
+    const edit = tools.find((item) => item.name === "core_files_edit_cells");
+    expect([edit?.group, edit?.effect, edit?.approval]).toEqual([
+      "files",
+      tools.find((item) => item.name === "core_contact_save")?.effect,
+      "none",
+    ]);
+  });
+
+  it("reads a cell change the assistant wrote as one line", () => {
+    expect(parseCellEdit("B7 = 950")).toEqual({ sheet: undefined, cell: "B7", value: 950 });
+    expect(parseCellEdit("'Q1 costs'!c3=TRUE")).toEqual({ sheet: "Q1 costs", cell: "C3", value: true });
+    expect(parseCellEdit("Costs!B8 = =SUM(B2:B7)")).toEqual({ sheet: "Costs", cell: "B8", formula: "=SUM(B2:B7)" });
+    expect(parseCellEdit("A2 = '007")).toEqual({ sheet: undefined, cell: "A2", value: "007" });
+    expect(parseCellEdit("A3 = Tea = nice")).toEqual({ sheet: undefined, cell: "A3", value: "Tea = nice" });
+    expect(parseCellEdit("A4 =")).toEqual({ sheet: undefined, cell: "A4", value: null });
+    expect(() => parseCellEdit("make it 950")).toThrow(/B7 = 950/);
   });
 });

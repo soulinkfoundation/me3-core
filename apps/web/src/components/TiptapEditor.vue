@@ -52,6 +52,8 @@ const props = withDefaults(
     titlePrefilled?: boolean;
     /** "emit" hands the task button to the page, which turns the line or selection into a real task. */
     taskButton?: "list" | "emit";
+    /** Leaves out pictures, galleries and videos, for content that is saved as plain Markdown. */
+    textOnly?: boolean;
     uploadImage?: (input: {
       blob: Blob;
       id: string;
@@ -1782,7 +1784,7 @@ defineExpose({
         <UiIcon name="Link" :size="16" aria-hidden="true" />
       </button>
       <button
-        v-if="variant !== 'campaign' && !isSectionVariant"
+        v-if="variant !== 'campaign' && !isSectionVariant && !textOnly"
         type="button"
         class="toolbar-btn"
         :class="{ active: editor?.isActive('youtubeEmbed') }"
@@ -1793,7 +1795,7 @@ defineExpose({
         <UiIcon name="Play" :size="16" aria-hidden="true" />
       </button>
       <button
-        v-if="!isSectionVariant"
+        v-if="!isSectionVariant && !textOnly"
         type="button"
         class="toolbar-btn"
         :disabled="isProcessingImage"
@@ -1804,7 +1806,7 @@ defineExpose({
         <UiIcon v-else name="Image" :size="16" aria-hidden="true" />
       </button>
       <button
-        v-if="variant !== 'campaign' && !isSectionVariant"
+        v-if="variant !== 'campaign' && !isSectionVariant && !textOnly"
         type="button"
         class="toolbar-btn"
         :class="{ active: editor?.isActive('gallery') }"

@@ -7,6 +7,10 @@ import {
   deleteDriveFile,
   deleteDriveFolder,
   getDriveFileContentResponse,
+  getDriveFileVersionContentResponse,
+  listDriveFileVersions,
+  restoreDriveFileVersion,
+  deleteDriveFileVersion,
   getDriveFileThumbnailResponse,
   getDriveFilePreview,
   getDriveMultipartUpload,
@@ -18,6 +22,7 @@ import {
   purgeDriveTrash,
   restoreDriveFile,
   restoreDriveFolder,
+  saveDriveFileSheet,
   saveDriveFileText,
   updateDriveFile,
   updateDriveFolder,
@@ -271,6 +276,23 @@ export function registerFilesRoutes(app: AppHono, deps: OwnerRouteDeps) {
       return c.json(
         await saveDriveFileText(c.env, ownerId, c.req.param("fileId"), await c.req.text(), {
           ifMatch: c.req.header("If-Match"),
+          editSession: c.req.header("X-ME3-Edit-Session"),
+        }),
+      );
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  // The sheet editor saves a whole .xlsx workbook as the request body.
+  app.put("/api/files/:fileId/sheet", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(
+        await saveDriveFileSheet(c.env, ownerId, c.req.param("fileId"), await c.req.arrayBuffer(), {
+          ifMatch: c.req.header("If-Match"),
         }),
       );
     } catch (error) {
@@ -284,6 +306,61 @@ export function registerFilesRoutes(app: AppHono, deps: OwnerRouteDeps) {
 
     try {
       return c.json(await restoreDriveFile(c.env, ownerId, c.req.param("fileId")));
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  // Version history: what each save, re-upload or restore replaced.
+  app.get("/api/files/:fileId/versions", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(await listDriveFileVersions(c.env, ownerId, c.req.param("fileId")));
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  app.get("/api/files/:fileId/versions/:versionId/content", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return await getDriveFileVersionContentResponse(
+        c.env,
+        ownerId,
+        c.req.param("fileId"),
+        c.req.param("versionId"),
+        { download: c.req.query("download") === "1", rangeHeader: c.req.header("Range") },
+      );
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  app.post("/api/files/:fileId/versions/:versionId/restore", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(
+        await restoreDriveFileVersion(c.env, ownerId, c.req.param("fileId"), c.req.param("versionId")),
+      );
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  app.delete("/api/files/:fileId/versions/:versionId", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(
+        await deleteDriveFileVersion(c.env, ownerId, c.req.param("fileId"), c.req.param("versionId")),
+      );
     } catch (error) {
       return filesErrorResponse(c, error);
     }

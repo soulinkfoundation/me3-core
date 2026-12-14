@@ -261,6 +261,20 @@ describe("TiptapEditor", () => {
     expect(wrapper.find(".widgets-toolbar-btn").exists()).toBe(false);
   });
 
+  it("leaves pictures, galleries and videos out of a text-only editor", () => {
+    const titles = (textOnly: boolean) =>
+      mount(TiptapEditor, { props: { modelValue: "", variant: "workspace", textOnly } })
+        .findAll(".toolbar-btn")
+        .map((button) => button.attributes("title"));
+
+    expect(titles(false)).toEqual(expect.arrayContaining(["Insert image", "Insert gallery", "Embed YouTube video"]));
+    const textOnly = titles(true);
+    expect(textOnly).not.toContain("Insert image");
+    expect(textOnly).not.toContain("Insert gallery");
+    expect(textOnly).not.toContain("Embed YouTube video");
+    expect(textOnly).toContain("Link");
+  });
+
   it("shows only email-safe rich content controls in the campaign variant", async () => {
     const wrapper = mount(TiptapEditor, {
       props: {

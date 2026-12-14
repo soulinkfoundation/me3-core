@@ -40,6 +40,7 @@ const SCHEMA = `
   CREATE UNIQUE INDEX idx_drive_files_folder_filename ON drive_files(owner_id, folder_id, filename)
     WHERE folder_id IS NOT NULL AND status = 'ready';
   ${migration("0115_drive_trash")}
+  ${migration("0116_drive_file_versions")}
 `;
 
 function createEnv() {

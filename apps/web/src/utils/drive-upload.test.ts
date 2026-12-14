@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { driveUploadName, uploadDriveFiles } from "./drive-upload";
+import { driveUploadName, uploadDriveFiles, uploadNameClashes } from "./drive-upload";
 
 const apiUpload = vi.hoisted(() => vi.fn());
 
@@ -106,6 +106,25 @@ describe("uploadDriveFiles", () => {
     ]);
     expect(window.localStorage.length).toBe(0);
     expect(apiUpload).not.toHaveBeenCalled();
+  });
+
+  it("asks the server to replace a same-named file when the owner chose that", async () => {
+    apiUpload.mockResolvedValue({ ok: true, files: [{ id: "f1", filename: "plan.md" }] });
+    await uploadDriveFiles([new File(["x"], "plan.md", { type: "text/markdown" })], {
+      folderId: null,
+      onConflict: "replace",
+    });
+    expect((apiUpload.mock.calls[0]![1] as FormData).get("onConflict")).toBe("replace");
+  });
+
+  it("finds uploads whose names are already in the folder, whatever their case or folder path", () => {
+    const files = [
+      new File(["a"], "Plan.md"),
+      new File(["b"], "holiday/photo.jpg"),
+      new File(["c"], "new.txt"),
+    ];
+    expect(uploadNameClashes(files, ["plan.md", "photo.jpg", "other.txt"])).toEqual(["Plan.md", "photo.jpg"]);
+    expect(uploadNameClashes(files, [])).toEqual([]);
   });
 
   it("sends a fresh file with the bare name, so a folder path never reaches the server", async () => {

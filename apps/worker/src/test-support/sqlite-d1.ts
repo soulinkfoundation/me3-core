@@ -17,7 +17,22 @@ export function sqliteD1(schema: string): D1Database {
       return { meta: { changes: Number(result.changes) } };
     },
   });
-  return { prepare: (sql: string) => statement(sql) } as unknown as D1Database;
+  return {
+    prepare: (sql: string) => statement(sql),
+    // All or nothing, like D1's batch.
+    async batch(statements: Array<{ run(): Promise<unknown> }>) {
+      db.exec("BEGIN");
+      try {
+        const results = [];
+        for (const item of statements) results.push(await item.run());
+        db.exec("COMMIT");
+        return results;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+  } as unknown as D1Database;
 }
 
 export const COMMERCE_TEST_SCHEMA = `
