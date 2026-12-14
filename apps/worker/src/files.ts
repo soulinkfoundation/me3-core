@@ -1,3 +1,4 @@
+import { assertStorageRoom, noteStorageWrite, StorageFullError } from "./storage-usage";
 import type { Env } from "./types";
 
 export type DrivePreviewKind =
@@ -70,6 +71,15 @@ export type DrivePreview =
       text: string;
       truncated: boolean;
     };
+
+async function requireStorageRoom(env: Env, bytes: number) {
+  try {
+    await assertStorageRoom(env, bytes);
+  } catch (error) {
+    if (error instanceof StorageFullError) throw new DriveInputError(error.message, 413);
+    throw error;
+  }
+}
 
 export class DriveInputError extends Error {
   constructor(
@@ -353,6 +363,7 @@ export async function uploadDriveFiles(
   const entries = [...form.getAll("files"), ...form.getAll("file")];
   const files = entries.filter((entry): entry is File => entry instanceof File);
   if (files.length === 0) throw new DriveInputError("Choose at least one file.");
+  await requireStorageRoom(env, files.reduce((total, file) => total + file.size, 0));
 
   const uploaded: DriveFile[] = [];
   for (const [index, file] of files.entries()) {
@@ -382,6 +393,7 @@ export async function uploadDriveFiles(
       source: "files-browser",
     };
 
+    noteStorageWrite(buffer.byteLength);
     const object = await env.SITE_ASSETS.put(storageKey, buffer, {
       httpMetadata: {
         contentType: mimeType,
@@ -456,6 +468,8 @@ export async function createDriveMultipartUpload(
     );
   }
   if (!renameOnConflict) await assertFileNameAvailable(env, ownerId, folderId, filename);
+  await requireStorageRoom(env, totalSize);
+  noteStorageWrite(totalSize);
 
   const fileId = crypto.randomUUID();
   const uploadId = crypto.randomUUID();

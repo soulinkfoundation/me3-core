@@ -1,3 +1,4 @@
+import { getStorageUsage } from "../storage-usage";
 import { getCoreVersionInfo } from "../core-version";
 import type { AppContext, AppHono, OwnerRouteDeps } from "../http/types";
 import {
@@ -166,6 +167,14 @@ export function registerCoreGithubUpdaterRoutes(
     if (!ownerId) return deps.unauthorized(c);
 
     return c.json(await createCoreStorageStatus(c));
+  });
+
+  app.get("/api/core/storage/usage", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+    const usage = await getStorageUsage(c.env, { fresh: c.req.query("fresh") === "1" });
+    if (!usage) return c.json({ ok: false, error: "File storage is not configured." }, 404);
+    return c.json({ ok: true, ...usage });
   });
 
   app.post("/api/core/storage/r2/activate", async (c) => {

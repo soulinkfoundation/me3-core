@@ -347,6 +347,8 @@ type CoreGithubActionResponse = {
   };
 };
 
+type StorageUsageResponse = { ok: boolean; usedBytes: number; limitBytes: number | null; objectCount: number; measuredAt: string };
+
 type CoreStorageStatusResponse = {
   ok: boolean;
   r2Available: boolean;
@@ -431,6 +433,9 @@ const storageLoading = ref(false);
 const storageSaving = ref(false);
 const storageModalOpen = ref(route.query.section === "storage");
 const storageStatus = ref<CoreStorageStatusResponse | null>(null);
+const storageUsage = ref<StorageUsageResponse | null>(null);
+const storageUsageLoading = ref(false);
+const storageUsageError = ref<string | null>(null);
 const storageError = ref<string | null>(null);
 const storageActivationRunUrl = ref<string | null>(null);
 const storagePolling = ref(false);
@@ -2118,6 +2123,52 @@ async function updateCoreFromGithub() {
   }
 }
 
+// Managed installs include 50 GB. Measuring lists the whole bucket, so it only runs when the card opens.
+async function loadStorageUsage(fresh = false) {
+  if (storageUsageLoading.value) return;
+  storageUsageLoading.value = true;
+  storageUsageError.value = null;
+  try {
+    storageUsage.value = await api.get<StorageUsageResponse>(`/core/storage/usage${fresh ? "?fresh=1" : ""}`);
+  } catch (e: any) {
+    storageUsageError.value = e.message || "Could not measure storage.";
+  } finally {
+    storageUsageLoading.value = false;
+  }
+}
+
+function formatStorageBytes(bytes: number) {
+  const units = ["bytes", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? value : value.toFixed(value < 10 ? 1 : 0)} ${units[unit]}`;
+}
+
+const storageUsagePercent = computed(() => {
+  const usage = storageUsage.value;
+  if (!usage?.limitBytes) return 0;
+  return Math.min(100, (usage.usedBytes / usage.limitBytes) * 100);
+});
+
+const storageUsageLabel = computed(() => {
+  const usage = storageUsage.value;
+  if (!usage) return storageUsageLoading.value ? "Measuring…" : "";
+  return usage.limitBytes
+    ? `${formatStorageBytes(usage.usedBytes)} of ${formatStorageBytes(usage.limitBytes)}`
+    : formatStorageBytes(usage.usedBytes);
+});
+
+watch(
+  () => [openSection.value.storage, aiDeploymentMode.value] as const,
+  ([open, mode]) => {
+    if (open && mode === "managed" && !storageUsage.value) void loadStorageUsage();
+  },
+);
+
 async function loadCoreStorageStatus(silent = false) {
   if (!silent) {
     storageLoading.value = true;
@@ -3300,7 +3351,66 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <!-- Managed installs come with storage, so there's nothing to set up. -->
+        <section v-if="aiDeploymentMode === 'managed'" class="card accordion-card storage-section">
+          <button
+            id="account-trigger-storage"
+            class="accordion-trigger"
+            type="button"
+            :aria-expanded="openSection.storage"
+            aria-controls="account-panel-storage"
+            @click="openSection.storage = !openSection.storage"
+          >
+            <span class="accordion-title-wrap accordion-title-flex">
+              <h2>Storage</h2>
+            </span>
+            <span class="accordion-chevron" aria-hidden="true">▼</span>
+          </button>
+          <div
+            id="account-panel-storage"
+            class="accordion-panel"
+            role="region"
+            aria-labelledby="account-trigger-storage"
+            :hidden="!openSection.storage"
+          >
+            <div class="managed-ai-usage storage-usage">
+              <div class="managed-ai-usage__labels">
+                <span>Files, email, images and site media</span>
+                <strong>{{ storageUsageLabel }}</strong>
+              </div>
+              <div
+                class="managed-ai-usage__track"
+                role="progressbar"
+                aria-label="Storage used"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                :aria-valuenow="Math.round(storageUsagePercent)"
+              >
+                <span
+                  class="managed-ai-usage__fill"
+                  :class="{ 'storage-usage__fill--high': storageUsagePercent >= 80 }"
+                  :style="{ width: `${storageUsagePercent}%` }"
+                />
+              </div>
+              <p v-if="storageUsagePercent >= 100" class="connection-line__error">
+                Storage is full. New uploads are paused until you delete files you no longer need.
+              </p>
+              <p v-else-if="storageUsagePercent >= 80" class="managed-ai-help">
+                You've used most of your storage. At the limit, new uploads pause. Nothing is deleted.
+              </p>
+              <p v-else class="managed-ai-help">
+                Your plan includes 50 GB.
+              </p>
+              <p v-if="storageUsageError" class="connection-line__error">{{ storageUsageError }}</p>
+              <div>
+                <Button color="outline" size="compact" type="button" :disabled="storageUsageLoading" @click="loadStorageUsage(true)">
+                  Check again
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Self-hosted installs set up their own Cloudflare storage. -->
         <section v-if="aiDeploymentMode !== 'managed'" class="card accordion-card storage-section">
           <button
             id="account-trigger-storage"
@@ -4838,6 +4948,14 @@ onBeforeUnmount(() => {
   height: 100%;
   border-radius: inherit;
   background: var(--ui-accent, var(--color-accent));
+}
+
+.storage-usage {
+  display: grid;
+}
+
+.managed-ai-usage__fill.storage-usage__fill--high {
+  background: var(--ui-warning, var(--color-warning));
 }
 
 .managed-ai-switch {
