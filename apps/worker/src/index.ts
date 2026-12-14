@@ -11,6 +11,7 @@ import { dispatchDueNewsPapers } from "./news-paper";
 import { dispatchDueNewsNotifications } from "./news-push";
 import { dispatchDueGratitudeReminders } from "./gratitude";
 import { archiveStaleLoginCodes, purgeStaleSpam, retryPendingMailTriage } from "./mailbox-triage";
+import { purgeExpiredDriveTrash } from "./files";
 import { dispatchDueMailboxSends } from "./mailbox-send";
 import { retryAgentTurnNotifications } from "./agent-notifications";
 import {
@@ -149,6 +150,8 @@ const QUARTER_HOUR_SCHEDULED_STEPS: readonly ScheduledStep[] = [
   ["mail triage retry", retryPendingMailTriage],
   ["login code cleanup", archiveStaleLoginCodes],
   ["spam purge", purgeStaleSpam],
+  // Files left in Trash for 30 days are removed from storage.
+  ["files trash purge", purgeExpiredDriveTrash],
   ["held email sends", dispatchDueMailboxSends],
   ["news papers", dispatchDueNewsPapers],
   ["news notifications", dispatchDueNewsNotifications],

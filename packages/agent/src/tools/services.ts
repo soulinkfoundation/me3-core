@@ -126,8 +126,17 @@ export interface AgentContactServices {
   read(contactId: string): Promise<{ contact: ContactRecord; [key: string]: unknown } | null>;
   save(input: Record<string, unknown>, timezone: string): Promise<{ contact: ContactRecord; created: boolean; reminderAt?: string | null }>;
 }
+/** The owner's Files for the assistant, read only. folder is the folder names joined with " / ", empty at the top level; size is in bytes. */
+export type FileRecord = { id: string; filename: string; folder: string; type: string; mimeType: string; size: number; updatedAt: string };
+export interface AgentFilesServices {
+  /** Matches the file name or the text inside text files; with no query, the most recently changed files. */
+  search(input: { query?: string; folder?: string; limit?: number }): Promise<{ files: FileRecord[] }>;
+  /** Only text, Markdown and CSV files have text to read; anything else is refused with a message for the owner. */
+  read(fileId: string, options: { maxChars?: number }): Promise<{ id: string; filename: string; folder: string; text: string; truncated: boolean }>;
+}
 export interface AgentDomainServices {
   accounts?: AgentAccountsServices;
+  files?: AgentFilesServices;
   contacts?: AgentContactServices;
   outreach?: AgentOutreachServices;
   cards?: AgentHomeCardServices;

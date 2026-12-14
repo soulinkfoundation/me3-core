@@ -1091,6 +1091,30 @@ const runtimeMigrations: RuntimeMigration[] = [
       await addColumnIfMissing(db, "agent_network_purchases", "lines_json", "TEXT");
     },
   },
+  // Files Trash: deleted files keep their contents for 30 days and can be restored.
+  {
+    id: "0115_drive_trash",
+    checksum: "2026-12-14-drive-trash-v1",
+    async apply(db) {
+      if (!(await tableExists(db, "drive_files")) || !(await tableExists(db, "drive_folders"))) return;
+      for (const column of ["trashed_at", "purged_at", "trash_batch"]) {
+        await addColumnIfMissing(db, "drive_files", column, "TEXT");
+      }
+      for (const column of ["trashed_at", "purged_at", "trashed_name", "trash_batch"]) {
+        await addColumnIfMissing(db, "drive_folders", column, "TEXT");
+      }
+      // Folders deleted before Trash existed still have their contents in storage: they get the full 30 days.
+      await db.prepare(
+        `UPDATE drive_folders
+         SET trashed_name = name, name = id, trashed_at = CURRENT_TIMESTAMP
+         WHERE status = 'trashed' AND trashed_at IS NULL`,
+      ).run();
+      await db.prepare(
+        `CREATE INDEX IF NOT EXISTS idx_drive_files_owner_trash
+         ON drive_files(owner_id, status, trashed_at)`,
+      ).run();
+    },
+  },
 ];
 
 // Keyed by database, not module-wide: a shared runtime serves many owners' databases from one isolate.

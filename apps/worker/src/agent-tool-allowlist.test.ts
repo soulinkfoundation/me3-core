@@ -44,5 +44,11 @@ describe("lean tool groups", () => {
     const tools = withLeanToolGroups({ ME3_AGENT_LEAN_TOOLS: "on" }, createDomainTools());
     expect(tools.find((tool) => tool.name === "core_memory_search")?.group).toBe("memory");
     expect(tools.find((tool) => tool.name === "core_accounts_summary")?.group).toBe("accounts");
+    for (const name of ["core_files_search", "core_files_read"]) {
+      const tool = tools.find((item) => item.name === name);
+      expect(tool?.group, name).toBe("files");
+      // Reading Files never waits on the owner's approval.
+      expect([tool?.effect, tool?.approval], name).toEqual(["read", "none"]);
+    }
   });
 });

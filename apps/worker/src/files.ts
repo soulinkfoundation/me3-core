@@ -19,6 +19,8 @@ export type DriveFolder = {
   status: "active" | "trashed";
   createdAt: string;
   updatedAt: string;
+  /** Set while the folder is in Trash. */
+  trashedAt?: string;
 };
 
 export type DriveFile = {
@@ -35,6 +37,8 @@ export type DriveFile = {
   metadata: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  /** Set while the file is in Trash. */
+  trashedAt?: string;
 };
 
 export type DriveItems = {
@@ -100,6 +104,9 @@ type DriveFolderRow = {
   status: "active" | "trashed";
   created_at: string;
   updated_at: string;
+  trashed_at?: string | null;
+  trashed_name?: string | null;
+  trash_batch?: string | null;
 };
 
 type DriveFileRow = {
@@ -118,6 +125,8 @@ type DriveFileRow = {
   metadata_json: string | null;
   created_at: string;
   updated_at: string;
+  trashed_at?: string | null;
+  trash_batch?: string | null;
 };
 
 type DriveMultipartUploadRow = {
@@ -153,6 +162,19 @@ const THUMBNAIL_FALLBACK_MAX_BYTES = 12 * 1024 * 1024;
 // A file's bytes never change under the same id, so its thumbnail can be cached for good.
 const THUMBNAIL_CACHE_CONTROL = "private, max-age=31536000, immutable";
 const MAX_EXTRACTED_TEXT_CHARS = 80_000;
+// Text, Markdown and CSV files up to this size can be edited in Files.
+export const MAX_EDITABLE_TEXT_BYTES = 5 * 1024 * 1024;
+export const TRASH_RETENTION_DAYS = 30;
+const SEARCH_RESULT_LIMIT = 200;
+const PURGE_BATCH_FILES = 200;
+const PURGE_MAX_FILES_PER_CALL = 1000;
+const LEGACY_RESTORE_CHECK_LIMIT = 300;
+const ID_CHUNK = 50;
+const FOLDER_COLUMNS =
+  "id, owner_id, parent_id, name, path, status, created_at, updated_at, trashed_at, trashed_name, trash_batch";
+const FILE_COLUMNS =
+  `id, owner_id, folder_id, filename, mime_type, size, storage_key, etag, sha256, status,
+   preview_kind, extracted_text, metadata_json, created_at, updated_at, trashed_at, trash_batch`;
 const MAX_NAME_LENGTH = 160;
 const ROOT_FOLDER_ID: string | null = null;
 
@@ -294,6 +316,7 @@ export async function updateDriveFolder(
   return { ok: true, folder: serializeFolder(folder) };
 }
 
+/** Moves a folder and everything in it to Trash. Nothing is removed from storage. */
 export async function deleteDriveFolder(
   env: Env,
   ownerId: string,
@@ -301,26 +324,31 @@ export async function deleteDriveFolder(
 ): Promise<{ ok: true; folderId: string }> {
   const folderId = normalizeRequiredId(folderIdInput, "Folder id");
   const folder = await requireActiveFolder(env, ownerId, folderId);
+  const trashedAt = new Date().toISOString();
+  // Everything that goes to Trash in this one delete shares a batch, so restore brings back exactly that.
+  const batch = crypto.randomUUID();
+  const ids = (await folderSubtree(env, ownerId, folder.id, "child.status = 'active'")).map(
+    (row) => row.id,
+  );
 
-  await env.DB.prepare(
-    `UPDATE drive_files
-     SET status = 'trashed', updated_at = CURRENT_TIMESTAMP
-     WHERE owner_id = ? AND status != 'trashed'
-       AND folder_id IN (
-         SELECT id FROM drive_folders
-         WHERE owner_id = ? AND (id = ? OR path LIKE ?)
-       )`,
-  )
-    .bind(ownerId, ownerId, folder.id, `${folder.path}/%`)
-    .run();
-
-  await env.DB.prepare(
-    `UPDATE drive_folders
-     SET status = 'trashed', updated_at = CURRENT_TIMESTAMP
-     WHERE owner_id = ? AND status = 'active' AND (id = ? OR path LIKE ?)`,
-  )
-    .bind(ownerId, folder.id, `${folder.path}/%`)
-    .run();
+  for (const chunk of chunks(ids, ID_CHUNK)) {
+    await env.DB.prepare(
+      `UPDATE drive_files
+       SET status = 'trashed', trashed_at = ?, trash_batch = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE owner_id = ? AND status != 'trashed' AND folder_id IN (${placeholders(chunk)})`,
+    )
+      .bind(trashedAt, batch, ownerId, ...chunk)
+      .run();
+    // A folder in Trash gives up its name so a new folder can take it.
+    await env.DB.prepare(
+      `UPDATE drive_folders
+       SET status = 'trashed', trashed_at = ?, trash_batch = ?, trashed_name = name, name = id,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE owner_id = ? AND status = 'active' AND id IN (${placeholders(chunk)})`,
+    )
+      .bind(trashedAt, batch, ownerId, ...chunk)
+      .run();
+  }
 
   return { ok: true, folderId: folder.id };
 }
@@ -336,8 +364,13 @@ export async function listDriveItems(
   const q = normalizeSearchQuery(options.q);
   const like = q ? `%${escapeSqlLike(q)}%` : "";
 
-  const folderRows = await queryDriveFolders(env, ownerId, folderId, like);
-  const fileRows = await queryDriveFiles(env, ownerId, folderId, like);
+  // A search looks through every subfolder of the open folder; browsing lists one level.
+  const folderRows = like
+    ? await searchDriveFolderRows(env, ownerId, folderId, like)
+    : await queryDriveFolders(env, ownerId, folderId, like);
+  const fileRows = like
+    ? await searchDriveFileRows(env, ownerId, folderId, like)
+    : await queryDriveFiles(env, ownerId, folderId, like);
 
   return {
     ok: true,
@@ -777,34 +810,21 @@ export async function updateDriveFile(
   return { ok: true, file: serializeFile(await requireReadyFileRow(env, ownerId, current.id)) };
 }
 
+/** Moves a file to Trash. Its contents stay in storage until it is restored or purged. */
 export async function deleteDriveFile(
   env: Env,
   ownerId: string,
   fileIdInput: string,
 ): Promise<{ ok: true; fileId: string }> {
   const fileId = normalizeRequiredId(fileIdInput, "File id");
-  const current = await requireReadyFileRow(env, ownerId, fileId);
-
-  if (!env.SITE_ASSETS) {
-    throw new DriveInputError("File storage is not configured.", 503);
-  }
-
-  const isSharedAssistantAsset = await isAssistantAttachmentStorageKey(
-    env,
-    ownerId,
-    current.storage_key,
-  );
-  if (!isSharedAssistantAsset) {
-    await env.SITE_ASSETS.delete(current.storage_key);
-  }
-  await env.SITE_ASSETS.delete(driveThumbnailKey(ownerId, fileId)).catch(() => undefined);
+  await requireReadyFileRow(env, ownerId, fileId);
 
   const result = await env.DB.prepare(
     `UPDATE drive_files
-     SET status = 'trashed', updated_at = CURRENT_TIMESTAMP
+     SET status = 'trashed', trashed_at = ?, trash_batch = ?, updated_at = CURRENT_TIMESTAMP
      WHERE id = ? AND owner_id = ? AND status = 'ready'`,
   )
-    .bind(fileId, ownerId)
+    .bind(new Date().toISOString(), crypto.randomUUID(), fileId, ownerId)
     .run();
 
   if ((result.meta?.changes || 0) === 0) {
@@ -812,6 +832,529 @@ export async function deleteDriveFile(
   }
 
   return { ok: true, fileId };
+}
+
+/**
+ * What the owner sees in Trash: each deleted file or folder once. A folder's contents
+ * travel with it, so they are not listed on their own.
+ */
+export async function listDriveTrash(
+  env: Env,
+  ownerId: string,
+): Promise<{ ok: true; retentionDays: number; folders: DriveFolder[]; files: DriveFile[] }> {
+  const folders = await env.DB.prepare(
+    `SELECT ${FOLDER_COLUMNS} FROM drive_folders
+     WHERE owner_id = ? AND status = 'trashed' AND trashed_at IS NOT NULL AND purged_at IS NULL
+       AND (parent_id IS NULL OR parent_id IN (
+         SELECT id FROM drive_folders WHERE owner_id = ? AND status = 'active'))
+     ORDER BY trashed_at DESC, trashed_name COLLATE NOCASE ASC`,
+  )
+    .bind(ownerId, ownerId)
+    .all<DriveFolderRow>();
+  const files = await env.DB.prepare(
+    `SELECT ${FILE_COLUMNS} FROM drive_files
+     WHERE owner_id = ? AND status = 'trashed' AND trashed_at IS NOT NULL AND purged_at IS NULL
+       AND (folder_id IS NULL OR folder_id IN (
+         SELECT id FROM drive_folders WHERE owner_id = ? AND status = 'active'))
+     ORDER BY trashed_at DESC, filename COLLATE NOCASE ASC`,
+  )
+    .bind(ownerId, ownerId)
+    .all<DriveFileRow>();
+
+  return {
+    ok: true,
+    retentionDays: TRASH_RETENTION_DAYS,
+    folders: (folders.results || []).map(serializeFolder),
+    files: (files.results || []).map(serializeFile),
+  };
+}
+
+/** Puts a file back where it was, or at the top level when its folder is no longer there. */
+export async function restoreDriveFile(
+  env: Env,
+  ownerId: string,
+  fileIdInput: string,
+): Promise<{ ok: true; file: DriveFile }> {
+  const fileId = normalizeRequiredId(fileIdInput, "File id");
+  const row = await requireTrashedFileRow(env, ownerId, fileId);
+  if (!env.SITE_ASSETS) throw new DriveInputError("File storage is not configured.", 503);
+
+  if (!(await env.SITE_ASSETS.head(row.storage_key))) {
+    await markFilesPurged(env, [row.id]);
+    throw new DriveInputError("This file's contents were already removed.", 404);
+  }
+
+  const folder = row.folder_id ? await findActiveFolder(env, ownerId, row.folder_id) : null;
+  const folderId = folder?.id ?? null;
+  const filename = await availableFileName(env, ownerId, folderId, row.filename);
+  await env.DB.prepare(
+    `UPDATE drive_files
+     SET status = 'ready', trashed_at = NULL, trash_batch = NULL, folder_id = ?, filename = ?,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND owner_id = ? AND status = 'trashed'`,
+  )
+    .bind(folderId, filename, row.id, ownerId)
+    .run();
+
+  return { ok: true, file: serializeFile(await requireReadyFileRow(env, ownerId, row.id)) };
+}
+
+/**
+ * Puts a folder back with everything that went to Trash with it. Items deleted from it
+ * on their own beforehand stay in Trash.
+ */
+export async function restoreDriveFolder(
+  env: Env,
+  ownerId: string,
+  folderIdInput: string,
+): Promise<{ ok: true; folder: DriveFolder }> {
+  const folderId = normalizeRequiredId(folderIdInput, "Folder id");
+  const root = await requireTrashedFolderRow(env, ownerId, folderId);
+  // Folders deleted before Trash existed have no batch; they come back with their old contents.
+  const batch = root.trash_batch ?? null;
+
+  const parent = root.parent_id ? await findActiveFolder(env, ownerId, root.parent_id) : null;
+  const parentId = parent?.id ?? null;
+  const rootName = await availableFolderName(
+    env,
+    ownerId,
+    parentId,
+    root.trashed_name || root.name,
+  );
+
+  const rows = await folderSubtree(
+    env,
+    ownerId,
+    root.id,
+    "child.status = 'trashed' AND child.purged_at IS NULL AND child.trash_batch IS ?",
+    [batch],
+  );
+  const paths = new Map<string, string>([[root.id, childFolderPath(parent?.path || "", rootName)]]);
+  // folderSubtree returns parents before their children.
+  for (const row of rows) {
+    if (row.id === root.id) continue;
+    const parentPath = paths.get(row.parent_id || "") || "";
+    paths.set(row.id, childFolderPath(parentPath, row.trashed_name || row.name));
+  }
+
+  for (const row of rows) {
+    const isRoot = row.id === root.id;
+    await env.DB.prepare(
+      `UPDATE drive_folders
+       SET status = 'active', trashed_at = NULL, trash_batch = NULL, trashed_name = NULL,
+           parent_id = ?, name = ?,
+           path = ?, updated_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND owner_id = ? AND status = 'trashed'`,
+    )
+      .bind(
+        isRoot ? parentId : row.parent_id,
+        isRoot ? rootName : row.trashed_name || row.name,
+        paths.get(row.id) as string,
+        row.id,
+        ownerId,
+      )
+      .run();
+  }
+
+  const ids = rows.map((row) => row.id);
+  for (const chunk of chunks(ids, ID_CHUNK)) {
+    await env.DB.prepare(
+      `UPDATE drive_files
+       SET status = 'ready', trashed_at = NULL, trash_batch = NULL, updated_at = CURRENT_TIMESTAMP
+       WHERE owner_id = ? AND status = 'trashed' AND purged_at IS NULL AND trash_batch = ?
+         AND folder_id IN (${placeholders(chunk)})`,
+    )
+      .bind(ownerId, batch, ...chunk)
+      .run();
+  }
+  if (batch === null) await restoreLegacyFolderFiles(env, ownerId, ids);
+
+  return { ok: true, folder: serializeFolder(await requireActiveFolder(env, ownerId, root.id)) };
+}
+
+/**
+ * Files in folders deleted before Trash existed carry no Trash date. Their contents are
+ * usually still in storage; any that are not are marked gone instead of coming back empty.
+ */
+async function restoreLegacyFolderFiles(env: Env, ownerId: string, folderIds: string[]) {
+  let checked = 0;
+  for (const chunk of chunks(folderIds, ID_CHUNK)) {
+    const result = await env.DB.prepare(
+      `SELECT ${FILE_COLUMNS} FROM drive_files
+       WHERE owner_id = ? AND status = 'trashed' AND purged_at IS NULL AND trashed_at IS NULL
+         AND folder_id IN (${placeholders(chunk)})`,
+    )
+      .bind(ownerId, ...chunk)
+      .all<DriveFileRow>();
+    for (const row of result.results || []) {
+      const present =
+        checked++ >= LEGACY_RESTORE_CHECK_LIMIT ||
+        Boolean(await env.SITE_ASSETS?.head(row.storage_key));
+      if (!present) {
+        await markFilesPurged(env, [row.id]);
+        continue;
+      }
+      const filename = await availableFileName(env, ownerId, row.folder_id, row.filename);
+      await env.DB.prepare(
+        `UPDATE drive_files
+         SET status = 'ready', filename = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ? AND owner_id = ? AND status = 'trashed'`,
+      )
+        .bind(filename, row.id, ownerId)
+        .run();
+    }
+  }
+}
+
+/**
+ * Deletes from Trash for good: one file, one folder with its contents, or everything.
+ * Only items already in Trash are touched. `done` is false when a large Trash needs
+ * another call to finish.
+ */
+export async function purgeDriveTrash(
+  env: Env,
+  ownerId: string,
+  target: { fileId?: string | null; folderId?: string | null },
+): Promise<{ ok: true; done: boolean; purgedFiles: number }> {
+  if (!env.SITE_ASSETS) throw new DriveInputError("File storage is not configured.", 503);
+
+  if (target.fileId) {
+    const row = await requireTrashedFileRow(env, ownerId, normalizeRequiredId(target.fileId, "File id"));
+    await purgeFileRows(env, [row]);
+    return { ok: true, done: true, purgedFiles: 1 };
+  }
+
+  let folderIds: string[] | null = null;
+  if (target.folderId) {
+    const root = await requireTrashedFolderRow(
+      env,
+      ownerId,
+      normalizeRequiredId(target.folderId, "Folder id"),
+    );
+    folderIds = (
+      await folderSubtree(env, ownerId, root.id, "child.status = 'trashed' AND child.purged_at IS NULL")
+    ).map((row) => row.id);
+  }
+
+  let purgedFiles = 0;
+  while (purgedFiles < PURGE_MAX_FILES_PER_CALL) {
+    const rows = folderIds
+      ? await trashedFilesInFolders(env, ownerId, folderIds)
+      : await allTrashedFiles(env, ownerId);
+    if (rows.length === 0) break;
+    await purgeFileRows(env, rows);
+    purgedFiles += rows.length;
+  }
+  const remaining = folderIds
+    ? await trashedFilesInFolders(env, ownerId, folderIds)
+    : await allTrashedFiles(env, ownerId);
+  if (remaining.length > 0) return { ok: true, done: false, purgedFiles };
+
+  const purgedAt = new Date().toISOString();
+  if (folderIds) {
+    for (const chunk of chunks(folderIds, ID_CHUNK)) {
+      await env.DB.prepare(
+        `UPDATE drive_folders SET purged_at = ?
+         WHERE owner_id = ? AND status = 'trashed' AND id IN (${placeholders(chunk)})`,
+      )
+        .bind(purgedAt, ownerId, ...chunk)
+        .run();
+    }
+  } else {
+    await env.DB.prepare(
+      `UPDATE drive_folders SET purged_at = ?
+       WHERE owner_id = ? AND status = 'trashed' AND purged_at IS NULL`,
+    )
+      .bind(purgedAt, ownerId)
+      .run();
+  }
+  return { ok: true, done: true, purgedFiles };
+}
+
+/** Scheduled: removes what has been in Trash longer than the retention period, for every owner. */
+export async function purgeExpiredDriveTrash(env: Env): Promise<{ purgedFiles: number }> {
+  if (!env.SITE_ASSETS) return { purgedFiles: 0 };
+  const cutoff = `-${TRASH_RETENTION_DAYS} days`;
+  const expired = await env.DB.prepare(
+    `SELECT ${FILE_COLUMNS} FROM drive_files
+     WHERE status = 'trashed' AND purged_at IS NULL
+       AND (
+         (trashed_at IS NOT NULL AND datetime(trashed_at) < datetime('now', ?))
+         OR (trashed_at IS NULL AND folder_id IN (
+           SELECT id FROM drive_folders
+           WHERE status = 'trashed' AND purged_at IS NULL
+             AND trashed_at IS NOT NULL AND datetime(trashed_at) < datetime('now', ?)))
+       )
+     LIMIT ${PURGE_BATCH_FILES}`,
+  )
+    .bind(cutoff, cutoff)
+    .all<DriveFileRow>();
+  const rows = expired.results || [];
+  await purgeFileRows(env, rows);
+
+  // A folder goes once nothing restorable is left in it.
+  await env.DB.prepare(
+    `UPDATE drive_folders SET purged_at = ?
+     WHERE status = 'trashed' AND purged_at IS NULL
+       AND trashed_at IS NOT NULL AND datetime(trashed_at) < datetime('now', ?)
+       AND NOT EXISTS (
+         SELECT 1 FROM drive_files file
+         WHERE file.folder_id = drive_folders.id AND file.status = 'trashed'
+           AND file.purged_at IS NULL)`,
+  )
+    .bind(new Date().toISOString(), cutoff)
+    .run();
+  return { purgedFiles: rows.length };
+}
+
+async function allTrashedFiles(env: Env, ownerId: string): Promise<DriveFileRow[]> {
+  const result = await env.DB.prepare(
+    `SELECT ${FILE_COLUMNS} FROM drive_files
+     WHERE owner_id = ? AND status = 'trashed' AND purged_at IS NULL
+       AND (trashed_at IS NOT NULL OR folder_id IN (
+         SELECT id FROM drive_folders
+         WHERE owner_id = ? AND status = 'trashed' AND purged_at IS NULL))
+     LIMIT ${PURGE_BATCH_FILES}`,
+  )
+    .bind(ownerId, ownerId)
+    .all<DriveFileRow>();
+  return result.results || [];
+}
+
+async function trashedFilesInFolders(
+  env: Env,
+  ownerId: string,
+  folderIds: string[],
+): Promise<DriveFileRow[]> {
+  const rows: DriveFileRow[] = [];
+  for (const chunk of chunks(folderIds, ID_CHUNK)) {
+    if (rows.length >= PURGE_BATCH_FILES) break;
+    const result = await env.DB.prepare(
+      `SELECT ${FILE_COLUMNS} FROM drive_files
+       WHERE owner_id = ? AND status = 'trashed' AND purged_at IS NULL
+         AND folder_id IN (${placeholders(chunk)})
+       LIMIT ${PURGE_BATCH_FILES}`,
+    )
+      .bind(ownerId, ...chunk)
+      .all<DriveFileRow>();
+    rows.push(...(result.results || []));
+  }
+  return rows;
+}
+
+/** Removes the stored bytes and thumbnails of trashed files, keeping bytes the assistant still uses. */
+async function purgeFileRows(env: Env, rows: DriveFileRow[]): Promise<void> {
+  if (rows.length === 0 || !env.SITE_ASSETS) return;
+  const shared = new Set<string>();
+  for (const chunk of chunks(rows, ID_CHUNK)) {
+    const result = await env.DB.prepare(
+      `SELECT owner_id, storage_key FROM assistant_attachments
+       WHERE status = 'ready' AND storage_key IN (${placeholders(chunk)})`,
+    )
+      .bind(...chunk.map((row) => row.storage_key))
+      .all<{ owner_id: string; storage_key: string }>();
+    for (const row of result.results || []) shared.add(`${row.owner_id}\n${row.storage_key}`);
+  }
+
+  const keys: string[] = [];
+  for (const row of rows) {
+    if (!shared.has(`${row.owner_id}\n${row.storage_key}`)) keys.push(row.storage_key);
+    keys.push(driveThumbnailKey(row.owner_id, row.id));
+  }
+  for (const chunk of chunks(keys, 500)) await env.SITE_ASSETS.delete(chunk);
+  await markFilesPurged(env, rows.map((row) => row.id));
+}
+
+async function markFilesPurged(env: Env, fileIds: string[]): Promise<void> {
+  const purgedAt = new Date().toISOString();
+  for (const chunk of chunks(fileIds, ID_CHUNK)) {
+    await env.DB.prepare(
+      `UPDATE drive_files SET purged_at = ?
+       WHERE status = 'trashed' AND id IN (${placeholders(chunk)})`,
+    )
+      .bind(purgedAt, ...chunk)
+      .run();
+  }
+}
+
+/**
+ * Replaces the contents of a text, Markdown or CSV file. `ifMatch` is the etag the editor
+ * loaded; a different stored etag means someone else saved first.
+ */
+export async function saveDriveFileText(
+  env: Env,
+  ownerId: string,
+  fileIdInput: string,
+  text: string,
+  options: { ifMatch?: string | null } = {},
+): Promise<{ ok: true; file: DriveFile }> {
+  if (!env.SITE_ASSETS) throw new DriveInputError("File storage is not configured.", 503);
+  const fileId = normalizeRequiredId(fileIdInput, "File id");
+  const row = await requireReadyFileRow(env, ownerId, fileId);
+  if (!isTextPreviewKind(row.preview_kind)) {
+    throw new DriveInputError("Only text, Markdown and CSV files can be edited here.", 415);
+  }
+  const bytes = new TextEncoder().encode(text);
+  if (bytes.byteLength > MAX_EDITABLE_TEXT_BYTES) {
+    throw new DriveInputError(
+      `This file is larger than ${formatByteLimit(MAX_EDITABLE_TEXT_BYTES)}, the most Files can save from the editor.`,
+      413,
+    );
+  }
+  if (options.ifMatch && row.etag && options.ifMatch !== row.etag) {
+    throw new DriveInputError(
+      "This file was changed somewhere else since you opened it. Copy your changes, reopen the file and try again.",
+      409,
+    );
+  }
+  const growth = bytes.byteLength - Number(row.size || 0);
+  if (growth > 0) await requireStorageRoom(env, growth);
+
+  // Bytes shared with an assistant attachment are left as they are; the edit gets its own copy.
+  const shared = await isAssistantAttachmentStorageKey(env, ownerId, row.storage_key);
+  let storageKey = row.storage_key;
+  if (shared) {
+    const folder = row.folder_id ? await findActiveFolder(env, ownerId, row.folder_id) : null;
+    storageKey = buildDriveStorageKey(ownerId, folder?.path || "", row.id, row.filename);
+    if (storageKey === row.storage_key) storageKey = `${storageKey}-edited`;
+  }
+
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const sha256 = await sha256Hex(buffer);
+  noteStorageWrite(Math.max(0, growth));
+  const object = await env.SITE_ASSETS.put(storageKey, buffer, {
+    httpMetadata: { contentType: row.mime_type },
+    customMetadata: {
+      ownerId,
+      folderId: row.folder_id || "",
+      fileId: row.id,
+      filename: row.filename,
+    },
+    sha256,
+  });
+  const extractedText =
+    bytes.byteLength <= MAX_PREVIEW_BYTES ? text.slice(0, MAX_EXTRACTED_TEXT_CHARS) : null;
+
+  await env.DB.prepare(
+    `UPDATE drive_files
+     SET size = ?, storage_key = ?, etag = ?, sha256 = ?, extracted_text = ?,
+         updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND owner_id = ? AND status = 'ready'`,
+  )
+    .bind(
+      bytes.byteLength,
+      storageKey,
+      object?.httpEtag || object?.etag || null,
+      sha256,
+      extractedText,
+      row.id,
+      ownerId,
+    )
+    .run();
+
+  return { ok: true, file: serializeFile(await requireReadyFileRow(env, ownerId, row.id)) };
+}
+
+export type DriveFileMatch = {
+  id: string;
+  filename: string;
+  /** Folder names from the top level down, joined with " / "; empty at the top level. */
+  folder: string;
+  type: DrivePreviewKind;
+  mimeType: string;
+  size: number;
+  updatedAt: string;
+};
+
+/** For the assistant: find files by name or text, optionally inside a named folder. */
+export async function searchDriveFiles(
+  env: Env,
+  ownerId: string,
+  options: { q?: string | null; folder?: string | null; limit?: number | null },
+): Promise<{ files: DriveFileMatch[] }> {
+  const limit = Math.min(Math.max(Math.trunc(options.limit ?? 20), 1), 50);
+  const names = await folderDisplayNames(env, ownerId);
+  const q = normalizeSearchQuery(options.q);
+  const like = q ? `%${escapeSqlLike(q)}%` : "";
+  const rows = (
+    await env.DB.prepare(
+      `SELECT ${FILE_COLUMNS} FROM drive_files
+       WHERE owner_id = ? AND status = 'ready'` +
+        (like
+          ? " AND (filename LIKE ? ESCAPE '\\' OR extracted_text LIKE ? ESCAPE '\\')"
+          : "") +
+        ` ORDER BY updated_at DESC LIMIT 500`,
+    )
+      .bind(...compactBindValues([ownerId, like, like]))
+      .all<DriveFileRow>()
+  ).results || [];
+
+  const wanted = (options.folder || "").trim().toLowerCase();
+  const inFolder = (row: DriveFileRow) => {
+    if (!wanted) return true;
+    const display = (names.get(row.folder_id || "") || "").toLowerCase();
+    return display.split(" / ").includes(wanted) || display === wanted || display.startsWith(`${wanted} / `);
+  };
+  return {
+    files: rows
+      .filter(inFolder)
+      .slice(0, limit)
+      .map((row) => ({
+        id: row.id,
+        filename: row.filename,
+        folder: names.get(row.folder_id || "") || "",
+        type: row.preview_kind,
+        mimeType: row.mime_type,
+        size: Number(row.size || 0),
+        updatedAt: row.updated_at,
+      })),
+  };
+}
+
+/** For the assistant: the text of a text, Markdown or CSV file. */
+export async function readDriveFileText(
+  env: Env,
+  ownerId: string,
+  fileIdInput: string,
+  options: { maxChars?: number | null } = {},
+): Promise<{ id: string; filename: string; folder: string; text: string; truncated: boolean }> {
+  const fileId = normalizeRequiredId(fileIdInput, "File id");
+  const row = await requireReadyFileRow(env, ownerId, fileId);
+  if (!isTextPreviewKind(row.preview_kind)) {
+    throw new DriveInputError(
+      `${row.filename} is not a text file, so it cannot be read as text.`,
+      415,
+    );
+  }
+  const maxChars = Math.min(
+    Math.max(Math.trunc(options.maxChars ?? 20_000), 1),
+    MAX_EXTRACTED_TEXT_CHARS,
+  );
+  const preview = await getDriveFilePreview(env, ownerId, fileId);
+  const full = "text" in preview ? preview.text : "";
+  const names = await folderDisplayNames(env, ownerId);
+  return {
+    id: row.id,
+    filename: row.filename,
+    folder: names.get(row.folder_id || "") || "",
+    text: full.slice(0, maxChars),
+    truncated: preview.truncated || full.length > maxChars,
+  };
+}
+
+async function folderDisplayNames(env: Env, ownerId: string): Promise<Map<string, string>> {
+  const { folders } = await listDriveFolders(env, ownerId);
+  const byId = new Map(folders.map((folder) => [folder.id, folder]));
+  const names = new Map<string, string>();
+  for (const folder of folders) {
+    const trail: string[] = [];
+    for (let cursor: DriveFolder | undefined = folder, depth = 0; cursor && depth < 32; depth += 1) {
+      trail.unshift(cursor.name);
+      cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+    }
+    names.set(folder.id, trail.join(" / "));
+  }
+  return names;
 }
 
 export async function getDriveFilePreview(
@@ -1194,6 +1737,158 @@ async function queryDriveFiles(
   return result.results || [];
 }
 
+/** A folder and the folders under it that match `childWhere`, parents before children. */
+async function folderSubtree(
+  env: Env,
+  ownerId: string,
+  rootId: string,
+  childWhere: string,
+  childBinds: Array<string | null> = [],
+): Promise<DriveFolderRow[]> {
+  const result = await env.DB.prepare(
+    `WITH RECURSIVE tree(id, depth) AS (
+       SELECT id, 0 FROM drive_folders WHERE id = ? AND owner_id = ?
+       UNION ALL
+       SELECT child.id, tree.depth + 1 FROM drive_folders child
+       JOIN tree ON child.parent_id = tree.id
+       WHERE child.owner_id = ? AND tree.depth < 64 AND ${childWhere}
+     )
+     SELECT ${FOLDER_COLUMNS.split(", ").map((column) => `folder.${column.trim()}`).join(", ")}
+     FROM tree JOIN drive_folders folder ON folder.id = tree.id
+     ORDER BY tree.depth ASC`,
+  )
+    .bind(rootId, ownerId, ownerId, ...childBinds)
+    .all<DriveFolderRow>();
+  return result.results || [];
+}
+
+const ACTIVE_TREE_SQL = `WITH RECURSIVE tree(id, depth) AS (
+       SELECT id, 0 FROM drive_folders WHERE id = ? AND owner_id = ? AND status = 'active'
+       UNION ALL
+       SELECT child.id, tree.depth + 1 FROM drive_folders child
+       JOIN tree ON child.parent_id = tree.id
+       WHERE child.owner_id = ? AND child.status = 'active' AND tree.depth < 64
+     )`;
+
+async function searchDriveFolderRows(
+  env: Env,
+  ownerId: string,
+  folderId: string | null,
+  like: string,
+): Promise<DriveFolderRow[]> {
+  const sql = folderId
+    ? `${ACTIVE_TREE_SQL}
+       SELECT ${FOLDER_COLUMNS} FROM drive_folders
+       WHERE owner_id = ? AND status = 'active' AND parent_id IN (SELECT id FROM tree)
+         AND name LIKE ? ESCAPE '\\'
+       ORDER BY name COLLATE NOCASE ASC LIMIT ${SEARCH_RESULT_LIMIT}`
+    : `SELECT ${FOLDER_COLUMNS} FROM drive_folders
+       WHERE owner_id = ? AND status = 'active' AND name LIKE ? ESCAPE '\\'
+       ORDER BY name COLLATE NOCASE ASC LIMIT ${SEARCH_RESULT_LIMIT}`;
+  const binds = folderId ? [folderId, ownerId, ownerId, ownerId, like] : [ownerId, like];
+  return (await env.DB.prepare(sql).bind(...binds).all<DriveFolderRow>()).results || [];
+}
+
+async function searchDriveFileRows(
+  env: Env,
+  ownerId: string,
+  folderId: string | null,
+  like: string,
+): Promise<DriveFileRow[]> {
+  const match =
+    "(filename LIKE ? ESCAPE '\\' OR mime_type LIKE ? ESCAPE '\\' OR extracted_text LIKE ? ESCAPE '\\')";
+  const sql = folderId
+    ? `${ACTIVE_TREE_SQL}
+       SELECT ${FILE_COLUMNS} FROM drive_files
+       WHERE owner_id = ? AND status = 'ready' AND folder_id IN (SELECT id FROM tree) AND ${match}
+       ORDER BY filename COLLATE NOCASE ASC LIMIT ${SEARCH_RESULT_LIMIT}`
+    : `SELECT ${FILE_COLUMNS} FROM drive_files
+       WHERE owner_id = ? AND status = 'ready' AND ${match}
+       ORDER BY filename COLLATE NOCASE ASC LIMIT ${SEARCH_RESULT_LIMIT}`;
+  const binds = folderId
+    ? [folderId, ownerId, ownerId, ownerId, like, like, like]
+    : [ownerId, like, like, like];
+  return (await env.DB.prepare(sql).bind(...binds).all<DriveFileRow>()).results || [];
+}
+
+async function findActiveFolder(
+  env: Env,
+  ownerId: string,
+  folderId: string,
+): Promise<DriveFolderRow | null> {
+  return env.DB.prepare(
+    `SELECT ${FOLDER_COLUMNS} FROM drive_folders
+     WHERE id = ? AND owner_id = ? AND status = 'active' LIMIT 1`,
+  )
+    .bind(folderId, ownerId)
+    .first<DriveFolderRow>();
+}
+
+async function requireTrashedFileRow(
+  env: Env,
+  ownerId: string,
+  fileId: string,
+): Promise<DriveFileRow> {
+  const row = await env.DB.prepare(
+    `SELECT ${FILE_COLUMNS} FROM drive_files
+     WHERE id = ? AND owner_id = ? AND status = 'trashed'
+       AND trashed_at IS NOT NULL AND purged_at IS NULL
+     LIMIT 1`,
+  )
+    .bind(fileId, ownerId)
+    .first<DriveFileRow>();
+  if (!row) throw new DriveInputError("This file is no longer in Trash.", 404);
+  return row;
+}
+
+async function requireTrashedFolderRow(
+  env: Env,
+  ownerId: string,
+  folderId: string,
+): Promise<DriveFolderRow> {
+  const row = await env.DB.prepare(
+    `SELECT ${FOLDER_COLUMNS} FROM drive_folders
+     WHERE id = ? AND owner_id = ? AND status = 'trashed'
+       AND trashed_at IS NOT NULL AND purged_at IS NULL
+     LIMIT 1`,
+  )
+    .bind(folderId, ownerId)
+    .first<DriveFolderRow>();
+  if (!row) throw new DriveInputError("This folder is no longer in Trash.", 404);
+  return row;
+}
+
+/** "Drafts" → "Drafts (2)" → … until the name is free under that parent. */
+async function availableFolderName(
+  env: Env,
+  ownerId: string,
+  parentId: string | null,
+  name: string,
+): Promise<string> {
+  for (let copy = 1; copy <= 50; copy += 1) {
+    const candidate = copy === 1 ? name : `${name} (${copy})`;
+    const taken = await assertFolderNameAvailable(env, ownerId, parentId, candidate).then(
+      () => false,
+      (error) =>
+        error instanceof DriveInputError && error.status === 409 ? true : Promise.reject(error),
+    );
+    if (!taken) return candidate;
+  }
+  return `${name} (${crypto.randomUUID().slice(0, 8)})`;
+}
+
+function chunks<T>(values: T[], size: number): T[][] {
+  const result: T[][] = [];
+  for (let index = 0; index < values.length; index += size) {
+    result.push(values.slice(index, index + size));
+  }
+  return result;
+}
+
+function placeholders(values: unknown[]): string {
+  return values.map(() => "?").join(", ");
+}
+
 function compactBindValues(values: Array<string | null>): string[] {
   return values.filter((value): value is string => value !== null && value !== "");
 }
@@ -1375,11 +2070,12 @@ function serializeFolder(row: DriveFolderRow): DriveFolder {
     id: row.id,
     ownerId: row.owner_id,
     parentId: row.parent_id,
-    name: row.name,
+    name: row.status === "trashed" && row.trashed_name ? row.trashed_name : row.name,
     path: row.path,
     status: row.status,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.trashed_at ? { trashedAt: row.trashed_at } : {}),
   };
 }
 
@@ -1398,6 +2094,7 @@ function serializeFile(row: DriveFileRow): DriveFile {
     metadata: parseMetadataJson(row.metadata_json),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    ...(row.trashed_at ? { trashedAt: row.trashed_at } : {}),
   };
 }
 

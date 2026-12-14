@@ -14,6 +14,11 @@ import {
   isMissingDriveTablesError,
   listDriveFolders,
   listDriveItems,
+  listDriveTrash,
+  purgeDriveTrash,
+  restoreDriveFile,
+  restoreDriveFolder,
+  saveDriveFileText,
   updateDriveFile,
   updateDriveFolder,
   uploadDriveMultipartPart,
@@ -78,6 +83,62 @@ export function registerFilesRoutes(app: AppHono, deps: OwnerRouteDeps) {
 
     try {
       return c.json(await deleteDriveFolder(c.env, ownerId, c.req.param("folderId")));
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  app.post("/api/files/folders/:folderId/restore", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(await restoreDriveFolder(c.env, ownerId, c.req.param("folderId")));
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  // Trash. Registered before the /api/files/:fileId routes so "trash" is never read as a file id.
+  app.get("/api/files/trash", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(await listDriveTrash(c.env, ownerId));
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  app.delete("/api/files/trash", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(await purgeDriveTrash(c.env, ownerId, {}));
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  app.delete("/api/files/trash/files/:fileId", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(await purgeDriveTrash(c.env, ownerId, { fileId: c.req.param("fileId") }));
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  app.delete("/api/files/trash/folders/:folderId", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(await purgeDriveTrash(c.env, ownerId, { folderId: c.req.param("folderId") }));
     } catch (error) {
       return filesErrorResponse(c, error);
     }
@@ -196,6 +257,33 @@ export function registerFilesRoutes(app: AppHono, deps: OwnerRouteDeps) {
         download: c.req.query("download") === "1",
         rangeHeader: c.req.header("Range"),
       });
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  // Saves edited text, Markdown or CSV. If-Match carries the etag the editor loaded.
+  app.put("/api/files/:fileId/content", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(
+        await saveDriveFileText(c.env, ownerId, c.req.param("fileId"), await c.req.text(), {
+          ifMatch: c.req.header("If-Match"),
+        }),
+      );
+    } catch (error) {
+      return filesErrorResponse(c, error);
+    }
+  });
+
+  app.post("/api/files/:fileId/restore", async (c) => {
+    const ownerId = await deps.requireOwner(c);
+    if (!ownerId) return deps.unauthorized(c);
+
+    try {
+      return c.json(await restoreDriveFile(c.env, ownerId, c.req.param("fileId")));
     } catch (error) {
       return filesErrorResponse(c, error);
     }

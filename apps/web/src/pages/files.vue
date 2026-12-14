@@ -5,6 +5,7 @@ import { definePage } from "unplugin-vue-router/runtime";
 import { API_BASE, ApiError, api } from "../api";
 import AppPageBar from "../components/AppPageBar.vue";
 import Button from "../components/Button.vue";
+import FilePreviewPane from "../components/files/FilePreviewPane.vue";
 import PageLoading from "../components/PageLoading.vue";
 import UiIcon from "../components/UiIcon.vue";
 import { useAppToast } from "../composables/useAppToast";
@@ -41,6 +42,7 @@ type DriveFolder = {
   status: "active" | "trashed";
   createdAt: string;
   updatedAt: string;
+  trashedAt?: string;
 };
 
 type DriveFile = {
@@ -57,6 +59,14 @@ type DriveFile = {
   metadata: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
+  trashedAt?: string;
+};
+
+type TrashResponse = {
+  ok: true;
+  retentionDays: number;
+  folders: DriveFolder[];
+  files: DriveFile[];
 };
 
 type FilesStatusResponse = {
@@ -78,30 +88,21 @@ type ItemsResponse = {
   files: DriveFile[];
 };
 
-type PreviewResponse =
-  | {
-      ok: true;
-      file: DriveFile;
-      previewKind: "image" | "pdf" | "download" | "spreadsheet";
-      truncated: false;
-    }
-  | {
-      ok: true;
-      file: DriveFile;
-      previewKind: "text" | "markdown" | "csv";
-      text: string;
-      truncated: boolean;
-    };
-
 type DriveItem =
   | { kind: "folder"; id: string; folder: DriveFolder }
   | { kind: "file"; id: string; file: DriveFile };
 
-type DialogMode = "new-folder" | "rename" | "move" | "delete";
+type DialogMode = "new-folder" | "rename" | "move" | "delete" | "purge" | "empty-trash";
+type TreeRow = { folder: DriveFolder; depth: number; hasChildren: boolean; expanded: boolean };
 type ViewMode = "list" | "grid";
 
 const VIEW_MODE_STORAGE_KEY = "me3.files.viewMode";
 const BULK_CONCURRENCY = 3;
+const TREE_EXPANDED_KEY = "me3.files.expandedFolders";
+const TREE_WIDTH_KEY = "me3.files.treeWidth";
+const TREE_DEFAULT_WIDTH = 220;
+const TREE_MIN_WIDTH = 160;
+const TREE_MAX_WIDTH = 520;
 
 const route = useRoute();
 const router = useRouter();
@@ -118,11 +119,16 @@ const draggingKeys = ref<string[]>([]);
 const dropTargetKey = ref<string | null>(null);
 let checkAnchorIndex: number | null = null;
 const selected = ref<{ kind: DriveItem["kind"]; id: string } | null>(null);
-const preview = ref<PreviewResponse | null>(null);
-const pdfPreviewUrl = ref("");
+// Folders start closed in the tree and stay as the owner leaves them.
+const expandedIds = ref<Set<string>>(readStoredExpanded());
+const treeWidth = ref(readStoredTreeWidth());
+const treeResizing = ref(false);
+const trashFolders = ref<DriveFolder[]>([]);
+const trashFiles = ref<DriveFile[]>([]);
+const trashRetentionDays = ref(30);
+const trashLoading = ref(false);
 const loading = ref(true);
 const itemsLoading = ref(false);
-const previewLoading = ref(false);
 const uploadBusy = ref(false);
 const uploadProgress = ref<DriveUploadProgress | null>(null);
 const actionBusy = ref(false);
@@ -138,7 +144,6 @@ const dialogItems = ref<DriveItem[]>([]);
 const dialogName = ref("");
 const dialogFolderId = ref<string | null>(null);
 let searchTimer: number | null = null;
-let previewRequestId = 0;
 const { toastSuccess } = useAppToast();
 
 const r2Available = computed(() => status.value?.r2Available === true);
@@ -197,6 +202,48 @@ const breadcrumbs = computed(() => {
   }
   return trail;
 });
+const trashOpen = computed(() => route.query.view === "trash");
+const trashItems = computed<DriveItem[]>(() => [
+  ...trashFolders.value.map((folder) => ({ kind: "folder" as const, id: folder.id, folder })),
+  ...trashFiles.value.map((file) => ({ kind: "file" as const, id: file.id, file })),
+]);
+// Where each folder sits, as names: "Work / Drafts". Shown beside search results.
+const folderNames = computed(() => {
+  const byId = new Map(folders.value.map((folder) => [folder.id, folder]));
+  const names = new Map<string, string>();
+  for (const folder of folders.value) {
+    const trail: string[] = [];
+    for (let cursor: DriveFolder | undefined = folder, depth = 0; cursor && depth < 32; depth += 1) {
+      trail.unshift(cursor.name);
+      cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+    }
+    names.set(folder.id, trail.join(" / "));
+  }
+  return names;
+});
+// The tree shows a folder's children only while it is open.
+const treeRows = computed<TreeRow[]>(() => {
+  const children = new Map<string | null, DriveFolder[]>();
+  const known = new Set(folders.value.map((folder) => folder.id));
+  for (const folder of folders.value) {
+    const parent = folder.parentId && known.has(folder.parentId) ? folder.parentId : null;
+    children.set(parent, [...(children.get(parent) || []), folder]);
+  }
+  const rows: TreeRow[] = [];
+  const walk = (parentId: string | null, depth: number) => {
+    const list = [...(children.get(parentId) || [])].sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }),
+    );
+    for (const folder of list) {
+      const hasChildren = (children.get(folder.id) || []).length > 0;
+      const expanded = hasChildren && expandedIds.value.has(folder.id);
+      rows.push({ folder, depth, hasChildren, expanded });
+      if (expanded && depth < 32) walk(folder.id, depth + 1);
+    }
+  };
+  walk(null, 1);
+  return rows;
+});
 const dialogItem = computed(() =>
   dialogItems.value.length === 1 ? dialogItems.value[0] || null : null,
 );
@@ -217,13 +264,17 @@ const dialogTitle = computed(() => {
   if (dialogMode.value === "rename") return `Rename ${dialogItemName.value}`;
   if (dialogMode.value === "move") return `Move ${dialogItemName.value}`;
   if (dialogMode.value === "delete") return `Delete ${dialogItemName.value}`;
+  if (dialogMode.value === "purge") return `Delete ${dialogItemName.value} for good`;
+  if (dialogMode.value === "empty-trash") return "Empty Trash";
   return "";
 });
 const dialogItemName = computed(() =>
   dialogItem.value ? itemName(dialogItem.value) : countLabel(dialogItems.value.length),
 );
 const dialogSubmitLabel = computed(() => {
-  if (dialogMode.value === "delete") return "Delete";
+  if (dialogMode.value === "delete") return "Move to Trash";
+  if (dialogMode.value === "purge") return "Delete for good";
+  if (dialogMode.value === "empty-trash") return "Empty Trash";
   if (dialogMode.value === "move") return "Move";
   if (dialogMode.value === "rename") return "Rename";
   return "Create";
@@ -234,20 +285,6 @@ const dialogSubmitDisabled = computed(() => {
     return dialogName.value.trim().length === 0;
   }
   return false;
-});
-const previewText = computed(() =>
-  preview.value && "text" in preview.value ? preview.value.text : "",
-);
-const csvRows = computed(() => {
-  if (!preview.value || preview.value.previewKind !== "csv" || !("text" in preview.value)) {
-    return [];
-  }
-  return preview.value.text
-    .split(/\r?\n/)
-    .filter((line) => line.trim().length > 0)
-    .slice(0, 30)
-    .map(parseCsvLine)
-    .slice(0, 30);
 });
 const hasItems = computed(() => currentFolders.value.length > 0 || currentFiles.value.length > 0);
 const isSearching = computed(() => searchQuery.value.trim().length > 0);
@@ -260,7 +297,6 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.removeEventListener("click", closeRowMenu);
   if (searchTimer !== null) window.clearTimeout(searchTimer);
-  clearPdfPreviewUrl();
 });
 
 watch(
@@ -281,25 +317,40 @@ watch(viewMode, (mode) => {
 watch(currentFolderId, () => {
   clearChecked();
   selected.value = null;
-  preview.value = null;
   void loadItems();
 });
+
+watch(
+  trashOpen,
+  (open) => {
+    clearChecked();
+    selected.value = null;
+    if (open) void loadTrash();
+  },
+  { immediate: true },
+);
+
+// The folder you are in is always findable in the tree: its parents open.
+watch(
+  [currentFolderId, folders],
+  () => {
+    const byId = new Map(folders.value.map((folder) => [folder.id, folder]));
+    const next = new Set(expandedIds.value);
+    let cursor = currentFolderId.value ? byId.get(currentFolderId.value) : undefined;
+    for (let depth = 0; cursor?.parentId && depth < 32; depth += 1) {
+      next.add(cursor.parentId);
+      cursor = byId.get(cursor.parentId);
+    }
+    if (next.size !== expandedIds.value.size) setExpanded(next);
+  },
+  { immediate: true },
+);
 
 watch(searchQuery, () => {
   if (searchTimer !== null) window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => {
     void loadItems();
   }, 220);
-});
-
-watch(selectedFile, (file) => {
-  if (!file) {
-    previewRequestId += 1;
-    preview.value = null;
-    clearPdfPreviewUrl();
-    return;
-  }
-  void loadPreview(file.id);
 });
 
 async function loadInitial() {
@@ -348,49 +399,97 @@ async function loadItems() {
   }
 }
 
-async function loadPreview(fileId: string) {
-  const requestId = ++previewRequestId;
-  previewLoading.value = true;
-  preview.value = null;
-  clearPdfPreviewUrl();
+async function loadTrash() {
+  if (!r2Available.value && status.value) return;
+  trashLoading.value = true;
+  error.value = "";
   try {
-    const nextPreview = await api.get<PreviewResponse>(
-      `/files/${encodeURIComponent(fileId)}/preview`,
-    );
-    if (requestId !== previewRequestId) return;
-    preview.value = nextPreview;
-
-    if (nextPreview.previewKind === "pdf") {
-      const response = await fetch(contentUrl(nextPreview.file), { credentials: "include" });
-      if (!response.ok) {
-        const body = await response.text().catch(() => "");
-        let message = body;
-        try {
-          message = (JSON.parse(body) as { error?: string }).error || body;
-        } catch {
-          // Keep the response text as the fallback error message.
-        }
-        throw new ApiError(message || "Failed to load PDF preview", response.status);
-      }
-      const url = URL.createObjectURL(await response.blob());
-      if (requestId !== previewRequestId) {
-        URL.revokeObjectURL(url);
-        return;
-      }
-      pdfPreviewUrl.value = url;
-    }
+    const response = await api.get<TrashResponse>("/files/trash");
+    trashFolders.value = response.folders;
+    trashFiles.value = response.files;
+    trashRetentionDays.value = response.retentionDays;
   } catch (e) {
-    if (requestId === previewRequestId) {
-      error.value = apiErrorMessage(e, "Failed to load preview");
-    }
+    error.value = apiErrorMessage(e, "Failed to load Trash");
   } finally {
-    if (requestId === previewRequestId) previewLoading.value = false;
+    trashLoading.value = false;
   }
 }
 
-function clearPdfPreviewUrl() {
-  if (pdfPreviewUrl.value) URL.revokeObjectURL(pdfPreviewUrl.value);
-  pdfPreviewUrl.value = "";
+function readStoredExpanded(): Set<string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(TREE_EXPANDED_KEY) || "[]");
+    return new Set(Array.isArray(parsed) ? parsed.filter((id) => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function setExpanded(next: Set<string>) {
+  expandedIds.value = next;
+  try {
+    localStorage.setItem(TREE_EXPANDED_KEY, JSON.stringify([...next]));
+  } catch {
+    // The tree just won't remember which folders were open.
+  }
+}
+
+function toggleExpanded(folderId: string) {
+  const next = new Set(expandedIds.value);
+  if (!next.delete(folderId)) next.add(folderId);
+  setExpanded(next);
+}
+
+function clampTreeWidth(value: number): number {
+  return Math.round(Math.min(TREE_MAX_WIDTH, Math.max(TREE_MIN_WIDTH, value)));
+}
+
+function readStoredTreeWidth(): number {
+  try {
+    const value = Number(localStorage.getItem(TREE_WIDTH_KEY));
+    return Number.isFinite(value) && value > 0 ? clampTreeWidth(value) : TREE_DEFAULT_WIDTH;
+  } catch {
+    return TREE_DEFAULT_WIDTH;
+  }
+}
+
+function setTreeWidth(value: number) {
+  treeWidth.value = clampTreeWidth(value);
+  try {
+    localStorage.setItem(TREE_WIDTH_KEY, String(treeWidth.value));
+  } catch {
+    // Per-browser convenience only.
+  }
+}
+
+// Same handle as the Journal library: drag the edge, arrow keys nudge, double-click resets.
+function startTreeResize(event: PointerEvent) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  const handle = event.currentTarget as HTMLElement;
+  const startX = event.clientX;
+  const startWidth = treeWidth.value;
+  handle.setPointerCapture(event.pointerId);
+  treeResizing.value = true;
+  const move = (moveEvent: PointerEvent) => setTreeWidth(startWidth + moveEvent.clientX - startX);
+  const stop = () => {
+    treeResizing.value = false;
+    handle.removeEventListener("pointermove", move);
+    handle.removeEventListener("pointerup", stop);
+    handle.removeEventListener("pointercancel", stop);
+  };
+  handle.addEventListener("pointermove", move);
+  handle.addEventListener("pointerup", stop);
+  handle.addEventListener("pointercancel", stop);
+}
+
+function resizeTreeByKey(event: KeyboardEvent) {
+  const step = event.shiftKey ? 48 : 16;
+  if (event.key === "ArrowLeft") setTreeWidth(treeWidth.value - step);
+  else if (event.key === "ArrowRight") setTreeWidth(treeWidth.value + step);
+  else if (event.key === "Home") setTreeWidth(TREE_MIN_WIDTH);
+  else if (event.key === "End") setTreeWidth(TREE_MAX_WIDTH);
+  else return;
+  event.preventDefault();
 }
 
 function folderIdFromRoute(): string | null {
@@ -409,8 +508,60 @@ function readStoredViewMode(): ViewMode {
 // The open folder lives in the URL, so browser Back steps out of a folder.
 function openFolder(folderId: string | null) {
   rowMenuId.value = null;
-  if (folderId === currentFolderId.value) return;
-  void router.push({ query: { ...route.query, folder: folderId || undefined } });
+  if (folderId === currentFolderId.value && !trashOpen.value) return;
+  void router.push({ query: { ...route.query, view: undefined, folder: folderId || undefined } });
+}
+
+function openTrash() {
+  rowMenuId.value = null;
+  if (trashOpen.value) return;
+  void router.push({ query: { ...route.query, view: "trash" } });
+}
+
+function trashedLabel(item: DriveItem): string {
+  const value = item.kind === "folder" ? item.folder.trashedAt : item.file.trashedAt;
+  // The backfill for folders deleted before Trash existed stores "YYYY-MM-DD HH:MM:SS" in UTC.
+  const time = value ? new Date(/[TZ]/.test(value) ? value : `${value.replace(" ", "T")}Z`).getTime() : NaN;
+  if (Number.isNaN(time)) return "";
+  const left = Math.ceil(trashRetentionDays.value - (Date.now() - time) / 86_400_000);
+  if (left <= 0) return "Deleted for good shortly";
+  return left === 1 ? "1 day left" : `${left} days left`;
+}
+
+async function restoreItem(item: DriveItem) {
+  if (actionBusy.value) return;
+  actionBusy.value = true;
+  error.value = "";
+  try {
+    const path = item.kind === "folder" ? `/files/folders/${encodeURIComponent(item.id)}` : `/files/${encodeURIComponent(item.id)}`;
+    await api.post(`${path}/restore`, {});
+    toastSuccess(`${itemName(item)} restored.`);
+    await Promise.all([loadTrash(), refreshFoldersAndItems()]);
+  } catch (e) {
+    error.value = apiErrorMessage(e, "Restore failed");
+  } finally {
+    actionBusy.value = false;
+  }
+}
+
+function openPurgeDialog(item: DriveItem) {
+  dialogMode.value = "purge";
+  dialogItems.value = [item];
+  dialogName.value = "";
+  dialogFolderId.value = null;
+}
+
+function openEmptyTrashDialog() {
+  dialogMode.value = "empty-trash";
+  dialogItems.value = [];
+  dialogName.value = "";
+  dialogFolderId.value = null;
+}
+
+function replaceFile(file: { id: string }) {
+  currentFiles.value = currentFiles.value.map((current) =>
+    current.id === file.id ? { ...current, ...(file as Partial<DriveFile>) } : current,
+  );
 }
 
 function goUp() {
@@ -558,10 +709,22 @@ async function submitDialog() {
       clearChecked();
     } else if (dialogMode.value === "delete" && dialogItems.value.length) {
       const items = dialogItems.value;
-      reportBulk("deleted", items.length, await runBulk(items, deleteItem));
+      reportBulk("moved to Trash", items.length, await runBulk(items, deleteItem));
       clearChecked();
       selected.value = null;
+    } else if (dialogMode.value === "purge" && dialogItem.value) {
+      const item = dialogItem.value;
+      await api.delete(`/files/trash/${item.kind === "folder" ? "folders" : "files"}/${encodeURIComponent(item.id)}`);
+      toastSuccess("Deleted for good.");
+    } else if (dialogMode.value === "empty-trash") {
+      // A large Trash is emptied over several requests.
+      for (let pass = 0; pass < 50; pass += 1) {
+        const result = await api.delete<{ done: boolean }>("/files/trash");
+        if (result.done) break;
+      }
+      toastSuccess("Trash emptied.");
     }
+    if (trashOpen.value) await loadTrash();
     closeDialogAfterAction();
     await refreshFoldersAndItems();
   } catch (e) {
@@ -591,7 +754,7 @@ async function runBulk(
   return failed;
 }
 
-function reportBulk(verb: "moved" | "deleted", total: number, failed: number) {
+function reportBulk(verb: "moved" | "moved to Trash", total: number, failed: number) {
   const done = total - failed;
   if (done > 0) toastSuccess(`${done === 1 ? "1 item" : `${done} items`} ${verb}.`);
   if (failed > 0) {
@@ -780,10 +943,7 @@ function reconcileSelection() {
   const stillVisible = combinedItems.value.some(
     (item) => item.kind === selected.value?.kind && item.id === selected.value.id,
   );
-  if (!stillVisible) {
-    selected.value = null;
-    preview.value = null;
-  }
+  if (!stillVisible) selected.value = null;
 }
 
 function rowKey(item: DriveItem): string {
@@ -804,6 +964,7 @@ function itemSize(item: DriveItem): number {
 
 function itemTypeLabel(item: DriveItem): string {
   if (item.kind === "folder") return "Folder";
+  if (/\.docx?$/i.test(item.file.filename)) return "Word document";
   if (item.file.mimeType.startsWith("video/")) return "Video";
   if (item.file.mimeType.startsWith("audio/")) return "Audio";
   return formatPreviewKind(item.file.previewKind);
@@ -857,29 +1018,6 @@ function formatDate(value: string): string {
 
 function contentUrl(file: DriveFile, download = false): string {
   return `${API_BASE}/files/${encodeURIComponent(file.id)}/content${download ? "?download=1" : ""}`;
-}
-
-function parseCsvLine(line: string): string[] {
-  const cells: string[] = [];
-  let cell = "";
-  let quoted = false;
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    const next = line[index + 1];
-    if (char === '"' && quoted && next === '"') {
-      cell += '"';
-      index += 1;
-    } else if (char === '"') {
-      quoted = !quoted;
-    } else if (char === "," && !quoted) {
-      cells.push(cell);
-      cell = "";
-    } else {
-      cell += char;
-    }
-  }
-  cells.push(cell);
-  return cells.slice(0, 12);
 }
 
 function apiErrorMessage(errorValue: unknown, fallback: string): string {
@@ -948,12 +1086,20 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
         </div>
       </div>
 
-      <div class="files-body" :class="{ 'files-body--preview-open': selectedFile }">
+      <div
+        class="files-body"
+        :class="{ 'files-body--preview-open': selectedFile, 'is-resizing': treeResizing }"
+        :style="{ '--files-tree-width': `${treeWidth}px` }"
+      >
         <aside class="files-tree" aria-label="Folders">
+          <div class="files-tree__scroll">
           <button
             type="button"
             class="files-tree__row"
-            :class="{ 'is-active': currentFolderId === null, 'is-drop-target': dropTargetKey === 'root' }"
+            :class="{
+              'is-active': currentFolderId === null && !trashOpen,
+              'is-drop-target': dropTargetKey === 'root',
+            }"
             @click="openFolder(null)"
             @dragover="handleFolderDragOver($event, null)"
             @dragleave="handleFolderDragLeave(null)"
@@ -962,27 +1108,143 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
             <UiIcon name="Folder" :size="16" aria-hidden="true" />
             <span>Files</span>
           </button>
-          <button
-            v-for="folder in folders"
-            :key="folder.id"
-            type="button"
-            class="files-tree__row"
-            :class="{
-              'is-active': currentFolderId === folder.id,
-              'is-drop-target': dropTargetKey === folder.id,
-            }"
-            :style="{ '--folder-depth': String(folder.path.split('/').length + 1) }"
-            @click="openFolder(folder.id)"
-            @dragover="handleFolderDragOver($event, folder.id)"
-            @dragleave="handleFolderDragLeave(folder.id)"
-            @drop="handleFolderDrop($event, folder.id)"
+          <div
+            v-for="row in treeRows"
+            :key="row.folder.id"
+            class="files-tree__item"
+            :style="{ '--folder-depth': String(row.depth) }"
           >
-            <UiIcon name="Folder" :size="16" aria-hidden="true" />
-            <span>{{ folder.name }}</span>
+            <button
+              v-if="row.hasChildren"
+              type="button"
+              class="files-tree__toggle"
+              :class="{ 'is-open': row.expanded }"
+              :aria-label="`${row.expanded ? 'Close' : 'Open'} ${row.folder.name}`"
+              :aria-expanded="row.expanded"
+              @click="toggleExpanded(row.folder.id)"
+            >
+              <UiIcon name="ChevronRight" :size="14" aria-hidden="true" />
+            </button>
+            <span v-else class="files-tree__toggle" aria-hidden="true" />
+            <button
+              type="button"
+              class="files-tree__row"
+              :class="{
+                'is-active': currentFolderId === row.folder.id && !trashOpen,
+                'is-drop-target': dropTargetKey === row.folder.id,
+              }"
+              :title="row.folder.name"
+              @click="openFolder(row.folder.id)"
+              @dblclick="row.hasChildren && toggleExpanded(row.folder.id)"
+              @dragover="handleFolderDragOver($event, row.folder.id)"
+              @dragleave="handleFolderDragLeave(row.folder.id)"
+              @drop="handleFolderDrop($event, row.folder.id)"
+            >
+              <UiIcon :name="row.expanded ? 'FolderOpen' : 'Folder'" :size="16" aria-hidden="true" />
+              <span>{{ row.folder.name }}</span>
+            </button>
+          </div>
+          </div>
+          <button
+            type="button"
+            class="files-tree__row files-tree__trash"
+            :class="{ 'is-active': trashOpen }"
+            @click="openTrash"
+          >
+            <UiIcon name="Trash2" :size="16" aria-hidden="true" />
+            <span>Trash</span>
           </button>
+          <button
+            type="button"
+            class="files-tree__resize"
+            :class="{ 'is-active': treeResizing }"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize folders"
+            :aria-valuenow="treeWidth"
+            :aria-valuemin="TREE_MIN_WIDTH"
+            :aria-valuemax="TREE_MAX_WIDTH"
+            title="Drag to resize · double-click to reset"
+            @pointerdown="startTreeResize"
+            @dblclick="setTreeWidth(TREE_DEFAULT_WIDTH)"
+            @keydown="resizeTreeByKey"
+          />
         </aside>
 
-        <section class="files-list-panel" aria-label="Current folder">
+        <section v-if="trashOpen" class="files-list-panel files-list-panel--wide" aria-label="Trash">
+          <div class="files-list-controls">
+            <div class="files-path">
+              <button
+                type="button"
+                class="files-icon-button files-trash__back"
+                aria-label="Back to Files"
+                title="Back to Files"
+                @click="openFolder(currentFolderId)"
+              >
+                <UiIcon name="ArrowLeft" :size="16" aria-hidden="true" />
+              </button>
+              <strong>Trash</strong>
+              <div class="files-list-controls__meta">
+                <span>Deleted for good after {{ trashRetentionDays }} days</span>
+                <PageLoading v-if="trashLoading" label="Loading Trash" />
+              </div>
+            </div>
+            <Button
+              v-if="trashItems.length"
+              color="danger"
+              shape="soft"
+              size="compact"
+              type="button"
+              :disabled="actionBusy"
+              @click="openEmptyTrashDialog"
+            >
+              Empty Trash
+            </Button>
+          </div>
+          <div v-if="!trashItems.length && !trashLoading" class="files-folder-empty">
+            <UiIcon name="Trash2" :size="28" aria-hidden="true" />
+            <h2>Trash is empty</h2>
+            <p>
+              Deleted files and folders wait here for {{ trashRetentionDays }} days, so you can
+              bring them back.
+            </p>
+          </div>
+          <ul v-else class="files-trash">
+            <li v-for="item in trashItems" :key="rowKey(item)" class="files-trash__row">
+              <UiIcon :name="itemIcon(item)" :size="18" aria-hidden="true" />
+              <div class="files-trash__name">
+                <strong :title="itemName(item)">{{ itemName(item) }}</strong>
+                <span>
+                  {{ itemTypeLabel(item) }}
+                  <template v-if="item.kind === 'file'"> · {{ formatBytes(item.file.size) }}</template>
+                  · {{ trashedLabel(item) }}
+                </span>
+              </div>
+              <Button
+                color="outline"
+                shape="soft"
+                size="compact"
+                type="button"
+                :disabled="actionBusy"
+                @click="restoreItem(item)"
+              >
+                Restore
+              </Button>
+              <button
+                type="button"
+                class="files-icon-button files-icon-button--danger"
+                :aria-label="`Delete ${itemName(item)} for good`"
+                title="Delete for good"
+                :disabled="actionBusy"
+                @click="openPurgeDialog(item)"
+              >
+                <UiIcon name="Trash2" :size="16" aria-hidden="true" />
+              </button>
+            </li>
+          </ul>
+        </section>
+
+        <section v-else class="files-list-panel" aria-label="Current folder">
           <div class="files-tools">
             <form class="files-search" role="search" @submit.prevent="loadItems">
               <UiIcon name="Search" :size="16" aria-hidden="true" />
@@ -1007,6 +1269,15 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
               </template>
               <span class="files-control-label">New folder</span>
             </Button>
+            <button
+              type="button"
+              class="files-icon-button files-tools__trash"
+              aria-label="Trash"
+              title="Trash"
+              @click="openTrash"
+            >
+              <UiIcon name="Trash2" :size="16" aria-hidden="true" />
+            </button>
           </div>
           <div v-if="checkedCount > 0" class="files-list-controls files-selection-bar">
             <div class="files-path">
@@ -1232,7 +1503,12 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
                   />
                   <UiIcon v-else :name="itemIcon(item)" :size="viewMode === 'grid' ? 30 : 18" />
                 </span>
-                <span class="files-row__label" :title="itemName(item)">{{ itemName(item) }}</span>
+                <span class="files-row__label" :title="itemName(item)">
+                  {{ itemName(item) }}
+                  <small v-if="isSearching && folderNames.get(itemFolderId(item) || '')" class="files-row__where">
+                    in {{ folderNames.get(itemFolderId(item) || "") }}
+                  </small>
+                </span>
               </div>
               <span class="files-row__type">{{ itemTypeLabel(item) }}</span>
               <span class="files-row__size">
@@ -1297,143 +1573,33 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
           </div>
         </section>
 
-        <aside class="files-preview" aria-label="Selected file details">
-          <template v-if="selectedItem">
-            <header class="files-preview__header">
-              <button
-                type="button"
-                class="files-icon-button files-preview__back"
-                aria-label="Close file details"
-                title="Close file details"
-                @click="closePreview"
-              >
-                <UiIcon name="X" :size="16" aria-hidden="true" />
-              </button>
-              <div class="files-preview__title">
-                <UiIcon :name="itemIcon(selectedItem)" :size="20" aria-hidden="true" />
-                <h2>{{ itemName(selectedItem) }}</h2>
-              </div>
-              <div class="files-preview__actions">
-                <a
-                  v-if="selectedFile"
-                  class="files-icon-button"
-                  :href="contentUrl(selectedFile, true)"
-                  aria-label="Download file"
-                  title="Download"
-                >
-                  <UiIcon name="Download" :size="16" aria-hidden="true" />
-                </a>
-                <button
-                  type="button"
-                  class="files-icon-button"
-                  aria-label="Rename"
-                  title="Rename"
-                  @click="() => openRenameDialog()"
-                >
-                  <UiIcon name="Pencil" :size="16" aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  class="files-icon-button files-icon-button--danger"
-                  aria-label="Delete"
-                  title="Delete"
-                  @click="() => openDeleteDialog()"
-                >
-                  <UiIcon name="Trash2" :size="16" aria-hidden="true" />
-                </button>
-              </div>
-            </header>
-
-            <div v-if="selectedFolder" class="files-preview__empty">
-              <UiIcon name="Folder" :size="44" aria-hidden="true" />
-              <p>{{ selectedFolder.path }}</p>
-              <Button
-                color="outline"
-                shape="soft"
-                size="compact"
-                type="button"
-                @click="openFolder(selectedFolder.id)"
-              >
-                Open folder
-              </Button>
-            </div>
-
-            <div v-else-if="selectedFile" class="files-preview__body">
-              <div v-if="previewLoading" class="files-preview__empty">
-                <PageLoading label="Loading preview..." />
-              </div>
-
-              <template v-else-if="preview">
-                <img
-                  v-if="preview.previewKind === 'image'"
-                  class="files-image-preview"
-                  :src="contentUrl(selectedFile)"
-                  :alt="selectedFile.filename"
-                />
-                <video
-                  v-else-if="selectedFile.mimeType.startsWith('video/')"
-                  class="files-video-preview"
-                  :src="contentUrl(selectedFile)"
-                  controls
-                  preload="metadata"
-                >
-                  Your browser cannot preview this video.
-                </video>
-                <iframe
-                  v-else-if="preview.previewKind === 'pdf' && pdfPreviewUrl"
-                  class="files-pdf-preview"
-                  :src="pdfPreviewUrl"
-                  :title="`Preview of ${selectedFile.filename}`"
-                />
-                <div v-else-if="preview.previewKind === 'csv'" class="files-table-preview">
-                  <table v-if="csvRows.length">
-                    <tbody>
-                      <tr v-for="(row, rowIndex) in csvRows" :key="rowIndex">
-                        <td v-for="(cell, cellIndex) in row" :key="cellIndex">
-                          {{ cell }}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                  <p v-if="'truncated' in preview && preview.truncated" class="files-preview-note">
-                    Preview truncated.
-                  </p>
-                </div>
-                <pre
-                  v-else-if="preview.previewKind === 'text' || preview.previewKind === 'markdown'"
-                  class="files-text-preview"
-                >{{ previewText }}</pre>
-                <div v-else class="files-preview__empty">
-                  <UiIcon name="Download" :size="36" aria-hidden="true" />
-                  <p>Preview is not available for this file type.</p>
-                  <Button
-                    color="outline"
-                    shape="soft"
-                    size="compact"
-                    :href="contentUrl(selectedFile, true)"
-                  >
-                    Download
-                  </Button>
-                </div>
-              </template>
-            </div>
-
-            <dl class="files-details">
-              <div>
-                <dt>Type</dt>
-                <dd>{{ itemTypeLabel(selectedItem) }}</dd>
-              </div>
-              <div v-if="selectedFile">
-                <dt>Size</dt>
-                <dd>{{ formatBytes(selectedFile.size) }}</dd>
-              </div>
-              <div>
-                <dt>Modified</dt>
-                <dd>{{ formatDate(itemUpdatedAt(selectedItem)) }}</dd>
-              </div>
-            </dl>
-          </template>
-
+        <FilePreviewPane
+          v-if="selectedFile && selectedItem && !trashOpen"
+          class="files-preview"
+          :file="selectedFile"
+          :icon="itemIcon(selectedItem)"
+          :type-label="itemTypeLabel(selectedItem)"
+          :modified="formatDate(selectedFile.updatedAt)"
+          :size-label="formatBytes(selectedFile.size)"
+          @close="closePreview"
+          @rename="() => openRenameDialog()"
+          @delete="() => openDeleteDialog()"
+          @saved="replaceFile"
+        />
+        <aside v-else-if="!trashOpen" class="files-preview" aria-label="Selected file details">
+          <div v-if="selectedFolder" class="files-preview__empty">
+            <UiIcon name="Folder" :size="44" aria-hidden="true" />
+            <p>{{ selectedFolder.name }}</p>
+            <Button
+              color="outline"
+              shape="soft"
+              size="compact"
+              type="button"
+              @click="openFolder(selectedFolder.id)"
+            >
+              Open folder
+            </Button>
+          </div>
           <div v-else class="files-preview__empty">
             <UiIcon name="Eye" :size="42" aria-hidden="true" />
             <p>Select a file to preview it.</p>
@@ -1488,8 +1654,15 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
         </label>
 
         <p v-if="dialogMode === 'delete'" class="files-dialog__copy">
-          This moves the item out of the active file browser. Folder deletion also hides its
-          contents.
+          This moves {{ dialogItems.length === 1 ? "it" : "them" }} to Trash. You can restore
+          {{ dialogItems.length === 1 ? "it" : "them" }} from there for {{ trashRetentionDays }} days.
+        </p>
+        <p v-if="dialogMode === 'purge'" class="files-dialog__copy">
+          This deletes it for good{{ dialogItem?.kind === "folder" ? ", with everything in it" : "" }}.
+          It cannot be undone.
+        </p>
+        <p v-if="dialogMode === 'empty-trash'" class="files-dialog__copy">
+          Everything in Trash will be deleted for good. This cannot be undone.
         </p>
 
         <footer class="files-dialog__actions">
@@ -1497,7 +1670,11 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
             Cancel
           </Button>
           <Button
-            :color="dialogMode === 'delete' ? 'danger' : 'primary'"
+            :color="
+              dialogMode === 'delete' || dialogMode === 'purge' || dialogMode === 'empty-trash'
+                ? 'danger'
+                : 'primary'
+            "
             shape="soft"
             size="compact"
             type="submit"
@@ -1636,28 +1813,82 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
 
 .files-body {
   display: grid;
-  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr) minmax(260px, 330px);
+  grid-template-columns: var(--files-tree-width, 220px) minmax(0, 1fr) minmax(260px, 330px);
   flex: 1;
   min-height: 0;
 }
 
+.files-body.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
 .files-tree {
+  position: relative;
   display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--ui-border, var(--color-border));
+  background: var(--ui-surface, var(--color-bg));
+}
+
+.files-tree__scroll {
+  display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 3px;
   min-height: 0;
   padding: 14px 10px;
-  border-right: 1px solid var(--ui-border, var(--color-border));
-  background: var(--ui-surface, var(--color-bg));
   overflow: auto;
+}
+
+.files-tree__item {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-width: 0;
+  padding-left: calc(max(0, var(--folder-depth, 1) - 1) * 14px);
+}
+
+.files-tree__toggle {
+  display: grid;
+  flex: 0 0 22px;
+  place-items: center;
+  width: 22px;
+  height: 34px;
+  padding: 0;
+  border: none;
+  border-radius: var(--ui-radius-sm, 6px);
+  background: transparent;
+  color: var(--ui-text-muted, var(--color-text-muted));
+}
+
+button.files-tree__toggle {
+  cursor: pointer;
+}
+
+button.files-tree__toggle:hover,
+button.files-tree__toggle:focus-visible {
+  color: var(--ui-accent, var(--color-accent));
+}
+
+.files-tree__toggle :deep(svg) {
+  transition: transform 0.12s ease;
+}
+
+.files-tree__toggle.is-open :deep(svg) {
+  transform: rotate(90deg);
 }
 
 .files-tree__row {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
+  min-width: 0;
   min-height: 34px;
-  padding: 0 10px 0 calc(10px + max(0, var(--folder-depth, 1) - 1) * 12px);
+  padding: 0 10px;
   border: none;
   border-radius: var(--ui-radius-sm, 6px);
   background: transparent;
@@ -1666,6 +1897,104 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
   font-size: 14px;
   text-align: left;
   cursor: pointer;
+}
+
+.files-tree__item .files-tree__row {
+  flex: 1;
+  padding-left: 6px;
+}
+
+.files-tree__trash {
+  margin: 0 10px 10px;
+  border-top: 1px solid var(--ui-border, var(--color-border));
+  border-radius: 0 0 var(--ui-radius-sm, 6px) var(--ui-radius-sm, 6px);
+  padding-top: 4px;
+  min-height: 42px;
+}
+
+/* Drag the tree's right edge to resize it; double-click puts it back. */
+.files-tree__resize {
+  position: absolute;
+  top: 0;
+  right: -5px;
+  z-index: 5;
+  width: 9px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.files-tree__resize::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.files-tree__resize:hover::after,
+.files-tree__resize:focus-visible::after,
+.files-tree__resize.is-active::after {
+  background: var(--ui-accent, var(--color-accent));
+}
+
+.files-tree__resize:focus-visible {
+  outline: none;
+}
+
+.files-tools .files-tools__trash {
+  display: none;
+  width: 44px;
+  height: 44px;
+}
+
+.files-trash {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+}
+
+.files-trash__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--ui-border, var(--color-border));
+  color: var(--ui-text-muted, var(--color-text-muted));
+}
+
+.files-trash__name {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.files-trash__name strong {
+  overflow: hidden;
+  color: var(--ui-text, var(--color-text));
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.files-path .files-trash__back {
+  display: none;
+}
+
+.files-row__where {
+  margin-left: 6px;
+  color: var(--ui-text-muted, var(--color-text-muted));
+  font-size: 12px;
+  font-weight: 400;
 }
 
 .files-tree__row span {
@@ -1695,6 +2024,11 @@ function apiErrorMessage(errorValue: unknown, fallback: string): string {
   min-width: 0;
   min-height: 0;
   background: var(--ui-bg, var(--color-bg));
+}
+
+/* Trash has no preview pane, so its list takes that space too. */
+.files-list-panel--wide {
+  grid-column: 2 / -1;
 }
 
 .files-list-controls {
@@ -2149,45 +2483,6 @@ button.files-icon-button {
   background: var(--ui-surface, var(--color-bg));
 }
 
-.files-preview__header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 58px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--ui-border, var(--color-border));
-}
-
-.files-preview__title {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  min-width: 0;
-}
-
-.files-preview__title h2 {
-  overflow-wrap: anywhere;
-  font-size: 15px;
-}
-
-.files-preview__actions {
-  display: flex;
-  flex-shrink: 0;
-  gap: 6px;
-}
-
-.files-preview__back {
-  display: none;
-  flex-shrink: 0;
-}
-
-.files-preview__body {
-  min-height: 230px;
-  border-bottom: 1px solid var(--ui-border, var(--color-border));
-  overflow: auto;
-}
-
 .files-preview__empty {
   display: grid;
   place-items: center;
@@ -2196,93 +2491,6 @@ button.files-icon-button {
   min-height: 230px;
   padding: 18px;
   text-align: center;
-}
-
-.files-image-preview {
-  display: block;
-  width: 100%;
-  max-height: 420px;
-  object-fit: contain;
-  background: var(--ui-surface-muted, var(--color-bg-subtle));
-}
-
-.files-video-preview {
-  display: block;
-  width: 100%;
-  max-height: 520px;
-  background: #000;
-}
-
-.files-pdf-preview {
-  display: block;
-  width: 100%;
-  height: 420px;
-  border: none;
-  background: var(--ui-surface-muted, var(--color-bg-subtle));
-}
-
-.files-text-preview {
-  min-height: 260px;
-  margin: 0;
-  padding: 14px;
-  overflow: auto;
-  color: var(--ui-text, var(--color-text));
-  font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.files-table-preview {
-  max-height: 420px;
-  overflow: auto;
-}
-
-.files-table-preview table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-}
-
-.files-table-preview td {
-  max-width: 220px;
-  padding: 7px 8px;
-  border: 1px solid var(--ui-border, var(--color-border));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.files-preview-note {
-  margin: 10px 12px;
-  color: var(--ui-text-muted, var(--color-text-muted));
-  font-size: 12px;
-}
-
-.files-details {
-  display: grid;
-  gap: 0;
-  margin: 0;
-  padding: 4px 12px 14px;
-}
-
-.files-details div {
-  display: grid;
-  grid-template-columns: 86px minmax(0, 1fr);
-  gap: 10px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--ui-border, var(--color-border));
-}
-
-.files-details dt {
-  color: var(--ui-text-muted, var(--color-text-muted));
-  font-size: 12px;
-}
-
-.files-details dd {
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-size: 13px;
 }
 
 .files-drop-overlay {
@@ -2373,6 +2581,15 @@ button.files-icon-button {
     display: none;
   }
 
+  .files-list-panel--wide {
+    grid-column: auto;
+  }
+
+  .files-tools .files-tools__trash,
+  .files-path .files-trash__back {
+    display: inline-flex;
+  }
+
   .files-body:not(.files-body--preview-open) .files-preview {
     display: none;
   }
@@ -2393,10 +2610,6 @@ button.files-icon-button {
 
   .files-body--preview-open .files-preview {
     border-top: none;
-  }
-
-  .files-preview__back {
-    display: inline-flex;
   }
 }
 

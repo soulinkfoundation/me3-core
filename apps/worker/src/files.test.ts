@@ -186,7 +186,8 @@ function createMultipartEnv() {
 }
 
 describe("deleteDriveFile", () => {
-  it("removes the R2 object before trashing its database record", async () => {
+  // Restore, purge and the 30-day limit are covered against a real database in files-trash.test.ts.
+  it("moves the file to Trash without removing anything from storage", async () => {
     const { env, deleteObject, update } = createEnv();
 
     await expect(deleteDriveFile(env, "owner-1", "file-1")).resolves.toEqual({
@@ -194,37 +195,7 @@ describe("deleteDriveFile", () => {
       fileId: "file-1",
     });
 
-    expect(deleteObject).toHaveBeenCalledWith(readyFile.storage_key);
-    expect(update).toHaveBeenCalledTimes(1);
-    expect(deleteObject.mock.invocationCallOrder[0]).toBeLessThan(
-      update.mock.invocationCallOrder[0],
-    );
-  });
-
-  it("does not trash the file when R2 deletion fails", async () => {
-    const storageError = new Error("R2 unavailable");
-    const { env, update } = createEnv({
-      deleteObject: async () => {
-        throw storageError;
-      },
-    });
-
-    await expect(deleteDriveFile(env, "owner-1", "file-1")).rejects.toThrow(storageError);
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it("keeps an R2 object that is also referenced by an assistant attachment", async () => {
-    const { env, deleteObject, update } = createEnv({
-      assistantStorageReference: true,
-    });
-
-    await expect(deleteDriveFile(env, "owner-1", "file-1")).resolves.toEqual({
-      ok: true,
-      fileId: "file-1",
-    });
-
-    expect(deleteObject).not.toHaveBeenCalledWith(readyFile.storage_key);
-    expect(deleteObject).toHaveBeenCalledWith("drive-thumbnails/owner-1/file-1.webp");
+    expect(deleteObject).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledTimes(1);
   });
 });

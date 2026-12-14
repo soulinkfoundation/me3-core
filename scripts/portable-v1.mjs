@@ -136,6 +136,7 @@ export const RUNTIME_MIGRATIONS = [
   ["0111_pay_directly_email_matches", "2026-11-17-pay-directly-email-matches-v1"],
   ["0113_home_settings", "2026-11-18-home-settings-v1"],
   ["0114_agent_checkout_lines", "2026-11-28-agent-checkout-lines-v1"],
+  ["0115_drive_trash", "2026-12-14-drive-trash-v1"],
 ];
 
 const VERIFY_TABLES = ["core_runtime_migrations", "d1_migrations"];

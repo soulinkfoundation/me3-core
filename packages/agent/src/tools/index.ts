@@ -7,6 +7,7 @@ import { codingTools } from "./coding";
 import { conversationTools } from "./conversations";
 import { docsTools } from "./docs";
 import { feedbackTools } from "./feedback";
+import { filesTools } from "./files";
 import { journalTools } from "./journal";
 import { quoteTools } from "./quotes";
 import { imageTools } from "./images";
@@ -52,7 +53,7 @@ const oneStepConfirmations: Record<string, (data: unknown, timezone: string) => 
 const ALWAYS_VISIBLE_TOOLS = new Set(["core_sites_starter_draft", "core_sites_domain_options"]);
 
 export function createDomainTools(): AgentTool[] {
-  const tools = [...accountsTools(), ...contactTools(), ...calendarTools(), ...cardTools(), ...codingTools(), ...conversationTools(), ...docsTools(), ...feedbackTools(), ...journalTools(), ...quoteTools(), ...mailboxTools(), ...messageTools(), ...outreachTools(), ...memoryTools(), ...paymentTools(), ...reminderTools(), ...schedulingTools(), ...siteTools(), ...socialTools(), ...soupTools(), ...taskTools(), ...webTools(), ...imageTools()];
+  const tools = [...accountsTools(), ...contactTools(), ...calendarTools(), ...cardTools(), ...codingTools(), ...conversationTools(), ...docsTools(), ...feedbackTools(), ...filesTools(), ...journalTools(), ...quoteTools(), ...mailboxTools(), ...messageTools(), ...outreachTools(), ...memoryTools(), ...paymentTools(), ...reminderTools(), ...schedulingTools(), ...siteTools(), ...socialTools(), ...soupTools(), ...taskTools(), ...webTools(), ...imageTools()];
   for (const [index, tool] of tools.entries()) {
     const confirm = oneStepConfirmations[tool.name];
     if (confirm) tools[index] = withOneStepConfirmation(tool, confirm);
@@ -70,4 +71,4 @@ export function createDomainTools(): AgentTool[] {
   tools.push(targetPresentationTool(tools));
   return tools;
 }
-export type { AgentDomainServices, AgentImageEditRegion, AgentAccountsServices, AgentContactServices, AgentCodingServices, AgentMailboxServices, AgentPaymentServices, NetworkSellerRef, PaymentProposalRecord, AgentSchedulingServices, AgentPeopleServices, AgentImageGenerationServices, AgentImageGenerationResult, AgentGeneratedImageAction, AgentGeneratedImageAsset, MailboxRecord, SchedulingContact, SchedulingRequest } from "./services";
+export type { AgentDomainServices, AgentImageEditRegion, AgentAccountsServices, AgentFilesServices, AgentContactServices, AgentCodingServices, AgentMailboxServices, AgentPaymentServices, NetworkSellerRef, PaymentProposalRecord, AgentSchedulingServices, AgentPeopleServices, AgentImageGenerationServices, AgentImageGenerationResult, AgentGeneratedImageAction, AgentGeneratedImageAsset, MailboxRecord, SchedulingContact, SchedulingRequest } from "./services";

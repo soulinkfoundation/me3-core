@@ -2763,6 +2763,62 @@ export const CORE_CHAT_CAPABILITIES = [
     chat: { intentKind: "write_action", sideEffectLevel: "write" },
   }),
   defineCoreChatCapability({
+    id: "core.files.search",
+    owner: "core",
+    pluginId: null,
+    ownerFacingLabel: "Search Files",
+    summary:
+      "Search the owner's Files by file name and by the text inside text, Markdown and CSV files, newest first. With no query it lists the most recently changed files. Each match has a stable ID, its folder, type and size in bytes, and canRead says whether core_files_read can open it. Other file types are found by name only.",
+    category: "content",
+    handler: { surface: "chat", route: "core.files.search" },
+    sideEffect: "read_private",
+    approvalMode: "none",
+    requiresSetup: [],
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Words in the file name or in the text of a text, Markdown or CSV file. Omit to list recent files." },
+        folder: { type: "string", description: "Only files in the folder with this name, or in folders inside it." },
+        limit: { type: "integer", description: "1 to 50, default 20." },
+      },
+      additionalProperties: false,
+    },
+    auditEventKind: "core_files_searched",
+    examples: {
+      positive: ["Find my price list in Files.", "What's in my Contracts folder?"],
+      negative: ["Delete the old contract."],
+    },
+    chat: { intentKind: "read_action", sideEffectLevel: "read" },
+  }),
+  defineCoreChatCapability({
+    id: "core.files.read",
+    owner: "core",
+    pluginId: null,
+    ownerFacingLabel: "Read a file",
+    summary:
+      "Read the text of one of the owner's files, by stable file ID from core_files_search. Only text, Markdown and CSV files can be read; PDFs, Word documents, spreadsheets, images and other files cannot be read yet, so say so plainly rather than guessing what they contain. Long files are cut at maxChars and marked truncated.",
+    category: "content",
+    handler: { surface: "chat", route: "core.files.read" },
+    sideEffect: "read_private",
+    approvalMode: "none",
+    requiresSetup: [],
+    inputSchema: {
+      type: "object",
+      required: ["fileId"],
+      properties: {
+        fileId: { type: "string", description: "Stable file ID copied exactly from core_files_search. Never guess an ID from a file name." },
+        maxChars: { type: "integer", description: "Most characters to return, up to 80000. Default 20000." },
+      },
+      additionalProperties: false,
+    },
+    auditEventKind: "core_files_read",
+    examples: {
+      positive: ["What does my notes.md say about pricing?", "Read the client list CSV."],
+      negative: ["Rename this file."],
+    },
+    chat: { intentKind: "read_action", sideEffectLevel: "read" },
+  }),
+  defineCoreChatCapability({
     id: "core.contact.read",
     owner: "core",
     pluginId: null,
