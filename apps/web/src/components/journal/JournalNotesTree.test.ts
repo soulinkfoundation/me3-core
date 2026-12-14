@@ -50,6 +50,7 @@ describe("JournalNotesTree drag and drop", () => {
   });
 
   it("moves a note out of its folder onto a project", async () => {
+    window.localStorage.setItem("me3.journal.notes.openFolders", JSON.stringify(["f1"]));
     const wrapper = mountTree();
     const transfer = dataTransfer();
     await row(wrapper, "Filed note").trigger("dragstart", { dataTransfer: transfer });
@@ -59,6 +60,7 @@ describe("JournalNotesTree drag and drop", () => {
   });
 
   it("ignores a drop on the note's current place", async () => {
+    window.localStorage.setItem("me3.journal.notes.openFolders", JSON.stringify(["f1"]));
     const wrapper = mountTree();
     const transfer = dataTransfer();
     await row(wrapper, "Filed note").trigger("dragstart", { dataTransfer: transfer });
@@ -72,7 +74,6 @@ describe("JournalNotesTree drag and drop", () => {
   it("opens a collapsed folder when a note hovers over it", async () => {
     vi.useFakeTimers();
     const wrapper = mountTree();
-    await head(wrapper, "Drafts").find(".notes-tree__toggle").trigger("click");
     expect(wrapper.text()).not.toContain("Filed note");
 
     const transfer = dataTransfer();
@@ -86,6 +87,15 @@ describe("JournalNotesTree drag and drop", () => {
 
 describe("JournalNotesTree folders and search", () => {
   afterEach(() => window.localStorage.clear());
+
+  it("starts folders closed and remembers one you open", async () => {
+    const wrapper = mountTree();
+    expect(wrapper.text()).toContain("Drafts");
+    expect(wrapper.text()).not.toContain("Filed note");
+    await head(wrapper, "Drafts").find(".notes-tree__toggle").trigger("click");
+    expect(wrapper.text()).toContain("Filed note");
+    expect(mountTree().text()).toContain("Filed note");
+  });
 
   it("collapses the folder holding the open note and marks it", async () => {
     const wrapper = mountTree({ activeId: "n2" });

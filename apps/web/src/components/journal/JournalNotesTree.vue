@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T extends { id: string; title: string | null; updatedAt: string; projectId?: string | null; folderId?: string | null }">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import UiIcon from "../UiIcon.vue";
 import JournalNoteMoveMenu from "./JournalNoteMoveMenu.vue";
 import ProjectIcon from "../tasks/ProjectIcon.vue";
@@ -28,7 +28,10 @@ const emit = defineEmits<{
 }>();
 
 const COLLAPSED_KEY = "me3.journal.notes.collapsed";
-const collapsed = ref(new Set<string>(readCollapsed()));
+// Folders start closed and only stay open once opened; projects start open.
+const OPEN_FOLDERS_KEY = "me3.journal.notes.openFolders";
+const collapsed = ref(new Set<string>(readKeys(COLLAPSED_KEY)));
+const openFolders = ref(new Set<string>(readKeys(OPEN_FOLDERS_KEY)));
 // Menus near the bottom of the screen open upwards so the move list stays visible.
 const menu = ref<{ id: string; view: "actions" | "move"; up: boolean } | null>(null);
 
@@ -37,35 +40,66 @@ const projectIcon = (projectId: string | null) => props.projects.find((project) 
 const search = computed(() => props.query.trim().toLowerCase());
 const noteTitle = (note: T) => note.title || "Untitled note";
 
-function readCollapsed(): string[] {
+function readKeys(storageKey: string): string[] {
   try {
-    const value = JSON.parse(window.localStorage.getItem(COLLAPSED_KEY) || "[]");
+    const value = JSON.parse(window.localStorage.getItem(storageKey) || "[]");
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
   } catch { return []; }
 }
 
-function saveCollapsed(next: Set<string>) {
-  collapsed.value = next;
-  try { window.localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next])); } catch { /* per-browser convenience only */ }
+function saveKeys(storageKey: string, next: Set<string>) {
+  try { window.localStorage.setItem(storageKey, JSON.stringify([...next])); } catch { /* per-browser convenience only */ }
 }
 
-// A search shows every match, so it opens everything without changing what stays collapsed.
+function saveCollapsed(next: Set<string>) {
+  collapsed.value = next;
+  saveKeys(COLLAPSED_KEY, next);
+}
+
+function saveOpenFolders(next: Set<string>) {
+  openFolders.value = next;
+  saveKeys(OPEN_FOLDERS_KEY, next);
+}
+
+const folderKeys = computed(() => new Set(groups.value.flatMap((group) => group.folders.map(({ folder }) => folder.id))));
+
+// A search shows every match, so it opens everything without changing what stays open.
 function isOpen(key: string) {
-  return Boolean(search.value) || !collapsed.value.has(key);
+  if (search.value) return true;
+  return folderKeys.value.has(key) ? openFolders.value.has(key) : !collapsed.value.has(key);
 }
 
 function toggle(key: string, open?: boolean) {
+  const shouldOpen = open ?? !isOpen(key);
+  if (folderKeys.value.has(key)) {
+    const next = new Set(openFolders.value);
+    if (shouldOpen) next.add(key); else next.delete(key);
+    saveOpenFolders(next);
+    return;
+  }
   const next = new Set(collapsed.value);
-  if (open ?? next.has(key)) next.delete(key);
-  else next.add(key);
+  if (shouldOpen) next.delete(key); else next.add(key);
   saveCollapsed(next);
 }
 
+// The note being read is never hidden: its folder opens when it becomes active.
+watch(() => props.activeId, (id) => {
+  if (!id) return;
+  const holder = groups.value.flatMap((group) => group.folders).find(({ notes }) => notes.some((note) => note.id === id));
+  if (holder && !openFolders.value.has(holder.folder.id)) saveOpenFolders(new Set([...openFolders.value, holder.folder.id]));
+}, { immediate: true });
+
 const groupKeys = computed(() => groups.value.flatMap((group) => [group.key, ...group.folders.map(({ folder }) => folder.id)]));
-const allCollapsed = computed(() => groupKeys.value.length > 0 && groupKeys.value.every((key) => collapsed.value.has(key)));
+const allCollapsed = computed(() => groupKeys.value.length > 0 && groupKeys.value.every((key) => !isOpen(key)));
 
 function collapseAll() {
-  saveCollapsed(allCollapsed.value ? new Set() : new Set(groupKeys.value));
+  if (allCollapsed.value) {
+    saveCollapsed(new Set());
+    saveOpenFolders(new Set(folderKeys.value));
+  } else {
+    saveCollapsed(new Set(groups.value.map((group) => group.key)));
+    saveOpenFolders(new Set());
+  }
 }
 
 defineExpose({ collapseAll, allCollapsed });
