@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { uploadDriveFiles } from "./drive-upload";
+import { driveUploadName, uploadDriveFiles } from "./drive-upload";
 
 const apiUpload = vi.hoisted(() => vi.fn());
 
@@ -106,5 +106,24 @@ describe("uploadDriveFiles", () => {
     ]);
     expect(window.localStorage.length).toBe(0);
     expect(apiUpload).not.toHaveBeenCalled();
+  });
+
+  it("sends a fresh file with the bare name, so a folder path never reaches the server", async () => {
+    apiUpload.mockResolvedValue({ ok: true, files: [{ id: "f", folderId: null, filename: "a.png", mimeType: "image/png", size: 1, status: "ready" }] });
+    const file = new File(["x"], "a.png", { type: "image/png" });
+    Object.defineProperty(file, "webkitRelativePath", { value: "ME3 import/Files/a.png" });
+    await uploadDriveFiles([file], { folderId: null });
+    const sent = (apiUpload.mock.calls[0]![1] as FormData).get("files") as File;
+    expect(sent).not.toBe(file);
+    expect(sent.name).toBe("a.png");
+    expect(sent.type).toBe("image/png");
+  });
+
+  it("shortens names past 160 characters and keeps the extension", () => {
+    const long = `${"x".repeat(200)}.pdf`;
+    const short = driveUploadName(long);
+    expect(short.length).toBeLessThanOrEqual(160);
+    expect(short.endsWith("….pdf")).toBe(true);
+    expect(driveUploadName("folder/photo.jpg")).toBe("photo.jpg");
   });
 });

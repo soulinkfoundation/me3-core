@@ -56,6 +56,24 @@ export async function uploadDriveFiles<T extends DriveUploadRecord>(
   return uploaded;
 }
 
+// Browsers send a file picked from a folder with its folder path as the filename,
+// even when FormData is given a name, and the server rejects path separators.
+// A fresh File over the same bytes carries only the bare name (no copy is made).
+// Names past the server's 160-character limit are shortened, keeping the extension.
+export const MAX_DRIVE_FILENAME_LENGTH = 160;
+
+export function driveUploadName(name: string): string {
+  const bare = name.split(/[\\/]/).pop() || name;
+  if (bare.length <= MAX_DRIVE_FILENAME_LENGTH) return bare;
+  const dot = bare.lastIndexOf(".");
+  const ext = dot > 0 && bare.length - dot <= 12 ? bare.slice(dot) : "";
+  return bare.slice(0, MAX_DRIVE_FILENAME_LENGTH - ext.length - 1).trimEnd() + "…" + ext;
+}
+
+function detachedFile(file: File): File {
+  return new File([file], driveUploadName(file.name), { type: file.type, lastModified: file.lastModified });
+}
+
 async function uploadSimpleFile<T extends DriveUploadRecord>(
   file: File,
   options: UploadOptions,
@@ -63,9 +81,7 @@ async function uploadSimpleFile<T extends DriveUploadRecord>(
   const form = new FormData();
   if (options.folderId) form.append("folderId", options.folderId);
   if (options.onConflict) form.append("onConflict", options.onConflict);
-  // Name the part explicitly: files picked from a folder would otherwise be sent
-  // with their folder path as the filename, which the server rejects.
-  form.append("files", file, file.name);
+  form.append("files", detachedFile(file));
   const response = await api.upload<{ ok: true; files: T[] }>("/files/upload", form);
   const uploaded = response.files[0];
   if (!uploaded) throw new Error("The upload completed without a Files record.");
@@ -85,7 +101,7 @@ async function uploadMultipartFile<T extends DriveUploadRecord>(
       {
         method: "POST",
         body: JSON.stringify({
-          filename: file.name,
+          filename: driveUploadName(file.name),
           mimeType: file.type || "application/octet-stream",
           size: file.size,
           folderId: options.folderId,
