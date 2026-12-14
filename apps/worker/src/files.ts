@@ -1035,7 +1035,9 @@ function normalizeDriveName(value: unknown, label: string): string {
   if (name.length > MAX_NAME_LENGTH) {
     throw new DriveInputError(`${label} must be ${MAX_NAME_LENGTH} characters or fewer.`);
   }
-  if (/[\/\\]/.test(name) || name === "." || name === ".." || name.includes("..")) {
+  // Slashes are refused, so ".." inside a name ("photo..jpg") cannot climb a path;
+  // only a name that is nothing but dots is refused.
+  if (/[\/\\]/.test(name) || name === "." || name === "..") {
     throw new DriveInputError(`${label} cannot contain path separators.`);
   }
   if (/[\u0000-\u001f\u007f]/.test(name)) {

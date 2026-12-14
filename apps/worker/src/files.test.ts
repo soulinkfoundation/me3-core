@@ -245,6 +245,15 @@ describe("updateDriveFile", () => {
   });
 });
 
+describe("Files names", () => {
+  it("accepts double dots inside a name but refuses slashes and dot-only names", async () => {
+    const { env } = createEnv({ assistantStorageReference: true });
+    await expect(updateDriveFile(env, "owner-1", "file-1", { filename: "contribute..jpeg" })).resolves.toMatchObject({ ok: true });
+    await expect(updateDriveFile(env, "owner-1", "file-1", { filename: "a/b.png" })).rejects.toThrow("path separators");
+    await expect(updateDriveFile(env, "owner-1", "file-1", { filename: ".." })).rejects.toThrow("path separators");
+  });
+});
+
 describe("getDriveFileContentResponse", () => {
   it("serves a bounded byte range for native video preview", async () => {
     const bytes = new Uint8Array(10).fill(7);
