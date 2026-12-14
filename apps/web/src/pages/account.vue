@@ -2165,6 +2165,8 @@ const storageUsageLabel = computed(() => {
 watch(
   () => [openSection.value.storage, aiDeploymentMode.value] as const,
   ([open, mode]) => {
+    // Managed installs have nothing to set up, so a ?section=storage link never opens the self-host dialog.
+    if (mode === "managed") storageModalOpen.value = false;
     if (open && mode === "managed" && !storageUsage.value) void loadStorageUsage();
   },
 );
@@ -3398,7 +3400,7 @@ onBeforeUnmount(() => {
                 You've used most of your storage. At the limit, new uploads pause. Nothing is deleted.
               </p>
               <p v-else class="managed-ai-help">
-                Your plan includes 50 GB.
+                Your plan includes {{ storageUsage?.limitBytes ? formatStorageBytes(storageUsage.limitBytes) : "storage" }}.
               </p>
               <p v-if="storageUsageError" class="connection-line__error">{{ storageUsageError }}</p>
               <div>

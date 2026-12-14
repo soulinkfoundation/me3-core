@@ -18,15 +18,26 @@ function bucket(sizes: number[]) {
   };
 }
 
-function env(mode: string | undefined, sizes: number[]) {
+function env(mode: string | undefined, sizes: number[], tier?: string) {
   const b = bucket(sizes);
-  return { env: { ME3_DEPLOYMENT_MODE: mode, SITE_ASSETS: b } as unknown as Env, b };
+  const DB = { prepare: () => ({ bind: () => ({ first: async () => (tier ? { value: JSON.stringify({ tier }) } : null) }) }) };
+  return { env: { ME3_DEPLOYMENT_MODE: mode, SITE_ASSETS: b, DB } as unknown as Env, b };
 }
 
 describe("storage usage", () => {
   it("adds up every object across pages and reports the managed 50 GB limit", async () => {
     const { env: e } = env("managed", [10, 20, 30, 40, 50]);
     expect(await getStorageUsage(e)).toMatchObject({ usedBytes: 150, objectCount: 5, limitBytes: MANAGED_STORAGE_LIMIT_BYTES });
+  });
+
+  it("follows the plan: Free 10 GB, Starter 30 GB, Business 50 GB", async () => {
+    const GB = 1024 ** 3;
+    for (const [tier, gb] of [["free", 10], ["pro", 30], ["starter", 30], ["business", 50]] as const) {
+      resetStorageUsageCache();
+      expect((await getStorageUsage(env("managed", [1], tier).env))?.limitBytes).toBe(gb * GB);
+    }
+    resetStorageUsageCache();
+    await expect(assertStorageRoom(env("managed", [10 * GB], "free").env, 1)).rejects.toThrow("10 GB");
   });
 
   it("has no limit on self-hosted installs", async () => {
