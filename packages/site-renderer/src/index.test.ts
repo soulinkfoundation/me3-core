@@ -147,6 +147,24 @@ describe("site generator", () => {
     expect(home).toContain(">Book a session</a>");
   });
 
+  it("tells the visitor an undated workshop cannot be booked online, and survives a non-JSON answer", async () => {
+    const files = await generateSiteHtml({
+      name: "Erum", handle: "erum",
+      extensions: { "me3.app/site": { sections: [{ id: "booking", visible: true }] } },
+      intents: { book: {
+        enabled: true,
+        bookingTypes: [{ id: "retreat", type: "retreat", retreats: [{ id: "retreat", title: "Invite Me", durationDays: 1, capacity: 12 }] }],
+      } },
+    } as any, []);
+    const home = files["index.html"];
+    const script = home.slice(home.indexOf("function loadAvailability"));
+    const guard = script.indexOf("config.bookingType==='retreat'&&!selected.startDate");
+    expect(guard).toBeGreaterThan(-1);
+    expect(guard).toBeLessThan(script.indexOf("fetch(endpoint"));
+    expect(script).toContain("Dates for this have not been set yet, so it cannot be booked online.");
+    expect(script).not.toContain("response.json().then(");
+  });
+
   it("gives offers their own page on the Business plan and links to it", async () => {
     const profile = {
       name: "Maya", handle: "maya",
